@@ -739,11 +739,13 @@ func (s *Scheduler) applyState(ctx context.Context, r resolution) {
 
 	s.mu.Lock()
 	prev, known := s.applied[dl.ID]
-	// A recorded failure is never "the same state": it must retry.
+	// A recorded failure is never "the same state": it must retry. Nor is
+	// a client reached another way: it may not be the one that has them.
+	moved := known && !sameConnection(prev.downloader, dl)
 	if known && prev.throttled == want.throttled &&
 		prev.downloadLimit == want.downloadLimit &&
 		prev.uploadLimit == want.uploadLimit &&
-		prev.cause == want.cause && prev.failure == "" {
+		prev.cause == want.cause && prev.failure == "" && !moved {
 		s.mu.Unlock()
 		return
 	}
@@ -755,6 +757,9 @@ func (s *Scheduler) applyState(ctx context.Context, r resolution) {
 	// After a failure the client's state is unknown, so name it in full.
 	if known && prev.failure == "" && prev.throttled == throttled {
 		message = fmt.Sprintf("updated rate limits for %s", dl.Name)
+		if moved {
+			message = fmt.Sprintf("reapplied rate limits to %s (its connection settings changed)", dl.Name)
+		}
 	}
 
 	if err := s.send(ctx, dl, downloadLimit, uploadLimit); err != nil {
@@ -770,6 +775,13 @@ func (s *Scheduler) applyState(ctx context.Context, r resolution) {
 	}); err != nil {
 		slog.Error("scheduler: recording event", "error", err)
 	}
+}
+
+// sameConnection reports whether two versions of a downloader reach its
+// client the same way. A password left blank on save keeps the stored one,
+// so only a new login changes it.
+func sameConnection(a, b db.Downloader) bool {
+	return a.Type == b.Type && a.URL == b.URL && a.CredentialEncrypted == b.CredentialEncrypted
 }
 
 // send pushes a rate pair to a downloader's client. Its error is the
