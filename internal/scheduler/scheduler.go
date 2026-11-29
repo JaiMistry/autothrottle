@@ -54,6 +54,16 @@ type Scheduler struct {
 
 	notify live.Notifier
 
+	// turn lets one resolve run at a time. Each decides only once its turn
+	// comes, so an earlier decision never lands after a later one, and one
+	// client's limit calls never interleave with another resolve's.
+	turn chan struct{}
+	// queued: a background resolve is waiting for its turn. It reads the
+	// state only when it runs, so changes meanwhile need no second one.
+	queued bool
+	// cancelTurn stops the resolve in progress, for an exit.
+	cancelTurn context.CancelFunc
+
 	// limiterFor is a field so tests can substitute a fake client.
 	limiterFor func(downloaderType string) clients.RateLimiter
 }
@@ -90,6 +100,7 @@ func New(database *db.DB, encryptionKey []byte, store *settings.Store) *Schedule
 		nextEpisodeBy: make(map[int64]time.Time),
 		releaseAt:     make(map[int64]time.Time),
 		restoreDelay:  settings.RestoreDelay,
+		turn:          make(chan struct{}, 1),
 		limiterFor:    clients.RateLimiterFor,
 		// Persisted, so a restart does not silently re-enable throttling.
 		paused: store.Paused(),
@@ -132,6 +143,11 @@ func (s *Scheduler) SetPaused(ctx context.Context, paused bool) {
 func (s *Scheduler) Release(ctx context.Context) {
 	s.mu.Lock()
 	s.exiting = true
+	// An apply in progress is not waited for: it may be the throttle this
+	// undoes, and its client may not be answering.
+	if s.cancelTurn != nil {
+		s.cancelTurn()
+	}
 	s.mu.Unlock()
 	s.resolve(ctx)
 }
@@ -374,12 +390,24 @@ func sameSessionSet(a, b map[string]bool) bool {
 }
 
 // ResolveAsync resolves in the background, for callers that must not
-// block on downloader API calls.
+// block on downloader API calls. While one is already waiting for its
+// turn, it covers this call too.
 func (s *Scheduler) ResolveAsync() {
+	s.mu.Lock()
+	if s.queued {
+		s.mu.Unlock()
+		return
+	}
+	s.queued = true
+	s.mu.Unlock()
 	go func() {
+		s.turn <- struct{}{}
+		s.mu.Lock()
+		s.queued = false
+		s.mu.Unlock()
 		ctx, cancel := context.WithTimeout(context.Background(), applyTimeout)
 		defer cancel()
-		s.resolve(ctx)
+		s.runTurn(ctx)
 	}()
 }
 
@@ -476,7 +504,35 @@ type resolution struct {
 	causeServerID   int64 // for the log's cause tags
 }
 
+// resolve decides every downloader's state and applies it, once any
+// resolve already running is done. It gives up if ctx ends first.
 func (s *Scheduler) resolve(ctx context.Context) {
+	select {
+	case s.turn <- struct{}{}:
+	case <-ctx.Done():
+		slog.Warn("scheduler: gave up waiting for the resolve in progress", "error", ctx.Err())
+		return
+	}
+	s.runTurn(ctx)
+}
+
+// runTurn resolves on a turn its caller has taken, and hands it back.
+func (s *Scheduler) runTurn(ctx context.Context) {
+	ctx, cancel := context.WithCancel(ctx)
+	s.mu.Lock()
+	s.cancelTurn = cancel
+	s.mu.Unlock()
+	defer func() {
+		s.mu.Lock()
+		s.cancelTurn = nil
+		s.mu.Unlock()
+		cancel()
+		<-s.turn
+	}()
+	s.decideAndApply(ctx)
+}
+
+func (s *Scheduler) decideAndApply(ctx context.Context) {
 	mediaServers, err := s.db.ListMediaServers()
 	if err != nil {
 		slog.Error("scheduler: listing media servers", "error", err)
@@ -667,8 +723,8 @@ func (s *Scheduler) applyState(ctx context.Context, r resolution) {
 		s.mu.Unlock()
 		return
 	}
-	// Recorded first so concurrent resolves don't both apply it; a
-	// failure below replaces it.
+	// Recorded before the call, so the Dashboard shows where it's going;
+	// a failure below replaces it.
 	s.applied[dl.ID] = want
 	s.mu.Unlock()
 

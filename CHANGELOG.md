@@ -7,6 +7,10 @@ and AutoThrottle adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- A download client no longer ends up with the wrong limits when playback starts and stops within moments of each other.
+
 ## [1.1.3] - 2026-11-16
 
 Fixes a known vulnerability found in v1.1.2 by the weekly scan.
