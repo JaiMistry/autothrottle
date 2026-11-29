@@ -74,6 +74,10 @@ type appliedState struct {
 
 	cause   string // the media server that caused it
 	failure string // the last apply error, verbatim
+
+	// downloader is the row it was applied with, so a downloader deleted
+	// while throttled can still be restored.
+	downloader db.Downloader
 }
 
 // DownloaderState is one downloader's live state, for the Dashboard.
@@ -617,15 +621,31 @@ func (s *Scheduler) decideAndApply(ctx context.Context) {
 	}
 
 	// Forget downloaders that are gone or off, so re-enabling one
-	// re-applies its rates from scratch.
+	// re-applies its rates from scratch. One left throttled, or in a state
+	// a failure left unknown, gets its default rates back first.
 	kept := make(map[int64]bool, len(toApply))
 	for _, r := range toApply {
 		kept[r.downloader.ID] = true
 	}
-	for id := range s.applied {
-		if !kept[id] {
-			delete(s.applied, id)
+	stored := make(map[int64]db.Downloader, len(downloaders))
+	for _, dl := range downloaders {
+		stored[dl.ID] = dl
+	}
+	var toRestore []removal
+	for id, prev := range s.applied {
+		if kept[id] {
+			continue
 		}
+		if prev.throttled || prev.failure != "" {
+			dl, exists := stored[id]
+			if !exists {
+				dl = prev.downloader
+			}
+			if dl.URL != "" {
+				toRestore = append(toRestore, removal{downloader: dl, deleted: !exists})
+			}
+		}
+		delete(s.applied, id)
 	}
 	for id := range s.releaseAt {
 		if !kept[id] {
@@ -639,6 +659,9 @@ func (s *Scheduler) decideAndApply(ctx context.Context) {
 	}
 	s.mu.Unlock()
 
+	for _, r := range toRestore {
+		s.restoreRemoved(ctx, r)
+	}
 	for _, r := range toApply {
 		s.applyState(ctx, r)
 	}
@@ -711,6 +734,7 @@ func (s *Scheduler) applyState(ctx context.Context, r resolution) {
 		downloadLimit: downloadLimit,
 		uploadLimit:   uploadLimit,
 		cause:         causeServerName,
+		downloader:    dl,
 	}
 
 	s.mu.Lock()
@@ -733,20 +757,8 @@ func (s *Scheduler) applyState(ctx context.Context, r resolution) {
 		message = fmt.Sprintf("updated rate limits for %s", dl.Name)
 	}
 
-	username, password, err := credential.Decrypt(s.encryptionKey, dl.CredentialEncrypted.String)
-	if err != nil {
-		s.recordFailure(dl.ID, prev.failure, fmt.Sprintf("reading credential for %s: %v", dl.Name, err))
-		return
-	}
-
-	limiter := s.limiterFor(dl.Type)
-	if limiter == nil {
-		s.recordFailure(dl.ID, prev.failure, fmt.Sprintf("no rate-limit support for downloader type %q (%s)", dl.Type, dl.Name))
-		return
-	}
-
-	if err := limiter.SetLimits(ctx, dl.URL, username, password, downloadLimit, uploadLimit); err != nil {
-		s.recordFailure(dl.ID, prev.failure, fmt.Sprintf("failed to apply rate limits to %s: %v", dl.Name, clients.Redact(err)))
+	if err := s.send(ctx, dl, downloadLimit, uploadLimit); err != nil {
+		s.recordFailure(dl, prev.failure, err.Error())
 		return
 	}
 
@@ -760,13 +772,61 @@ func (s *Scheduler) applyState(ctx context.Context, r resolution) {
 	}
 }
 
+// send pushes a rate pair to a downloader's client. Its error is the
+// message to show.
+func (s *Scheduler) send(ctx context.Context, dl db.Downloader, downloadLimit, uploadLimit int64) error {
+	username, password, err := credential.Decrypt(s.encryptionKey, dl.CredentialEncrypted.String)
+	if err != nil {
+		return fmt.Errorf("reading credential for %s: %v", dl.Name, err)
+	}
+	limiter := s.limiterFor(dl.Type)
+	if limiter == nil {
+		return fmt.Errorf("no rate-limit support for downloader type %q (%s)", dl.Type, dl.Name)
+	}
+	if err := limiter.SetLimits(ctx, dl.URL, username, password, downloadLimit, uploadLimit); err != nil {
+		return fmt.Errorf("failed to apply rate limits to %s: %v", dl.Name, clients.Redact(err))
+	}
+	return nil
+}
+
+// removal is a downloader turned off or deleted while AutoThrottle had it
+// throttled, or didn't know its state.
+type removal struct {
+	downloader db.Downloader
+	deleted    bool
+}
+
+// restoreRemoved puts a removed downloader's default rates back, once:
+// it is no longer AutoThrottle's to retry.
+func (s *Scheduler) restoreRemoved(ctx context.Context, r removal) {
+	dl := r.downloader
+	why := "it was turned off"
+	if r.deleted {
+		why = "it was removed"
+	}
+	// A deleted downloader's row is gone, so its events can't point at it.
+	event := db.Event{
+		Level:        "info",
+		Message:      fmt.Sprintf("restored default rate for %s (%s)", dl.Name, why),
+		DownloaderID: sql.NullInt64{Int64: dl.ID, Valid: !r.deleted},
+	}
+	if err := s.send(ctx, dl, dl.DefaultDownloadLimit, dl.DefaultUploadLimit); err != nil {
+		slog.Warn("scheduler: restoring a removed downloader", "downloader_id", dl.ID, "error", err)
+		event.Level = "warn"
+		event.Message = fmt.Sprintf("couldn't restore the default rate for %s after %s: %v", dl.Name, why, err)
+	}
+	if err := s.db.InsertEvent(event); err != nil {
+		slog.Error("scheduler: recording event", "error", err)
+	}
+}
+
 // recordFailure marks a downloader failing, so the next resolve retries
 // and it reads Unreachable, never Normal. previous is its failure before
 // this attempt: applyState has already overwritten it.
-func (s *Scheduler) recordFailure(downloaderID int64, previous, message string) {
-	slog.Error("scheduler: applying throttle state", "downloader_id", downloaderID, "error", message)
+func (s *Scheduler) recordFailure(dl db.Downloader, previous, message string) {
+	slog.Error("scheduler: applying throttle state", "downloader_id", dl.ID, "error", message)
 	s.mu.Lock()
-	s.applied[downloaderID] = appliedState{failure: message}
+	s.applied[dl.ID] = appliedState{failure: message, downloader: dl}
 	s.mu.Unlock()
 	// Logged once per outage, not once per retry.
 	if previous == message {
@@ -775,7 +835,7 @@ func (s *Scheduler) recordFailure(downloaderID int64, previous, message string) 
 	if err := s.db.InsertEvent(db.Event{
 		Level:        "error",
 		Message:      message,
-		DownloaderID: sql.NullInt64{Int64: downloaderID, Valid: true},
+		DownloaderID: sql.NullInt64{Int64: dl.ID, Valid: true},
 	}); err != nil {
 		slog.Error("scheduler: recording failure event", "error", err)
 	}

@@ -10,6 +10,7 @@ and AutoThrottle adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - A download client no longer ends up with the wrong limits when playback starts and stops within moments of each other.
+- Turning off or deleting a download client while it's throttled now puts its default limits back, instead of leaving it throttled.
 
 ## [1.1.3] - 2026-11-16
 
