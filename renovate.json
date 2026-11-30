@@ -10,6 +10,7 @@
   "automergeStrategy": "squash",
   "platformAutomerge": false,
   "postUpdateOptions": ["gomodTidy"],
+  "constraints": { "npm": "^10" },
   "vulnerabilityAlerts": {
     "labels": ["security"],
     "schedule": ["at any time"],
@@ -37,11 +38,6 @@
       "matchManagers": ["gomod"],
       "matchDepTypes": ["golang"],
       "enabled": false
-    },
-    {
-      "description": "The end-to-end servers follow releases only, never betas or date-numbered unstable builds",
-      "matchFileNames": ["test/e2e/compose.yml"],
-      "allowedVersions": "/^\\d+(\\.\\d+)+$/"
     },
     {
       "description": "Plex tags carry the build's hash after the version",

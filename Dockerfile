@@ -1,7 +1,7 @@
 # Both build stages run on the builder's own platform, whatever the image
 # is for: the CSS is the same on every architecture, and Go cross-compiles
 # (CGO is off), so an arm64 image never runs its compiler under emulation.
-FROM --platform=$BUILDPLATFORM node:22-slim AS tailwind
+FROM --platform=$BUILDPLATFORM node:26-slim AS tailwind
 # Build-time only: Node never ships in the final image.
 WORKDIR /src
 COPY package.json package-lock.json ./
@@ -12,7 +12,7 @@ COPY internal/web/static ./internal/web/static
 # @imports ./tokens/*.css, which only resolve from their real location.
 RUN npx @tailwindcss/cli -i ./internal/web/static/css/input.css -o /out/tailwind.css --minify
 
-FROM --platform=$BUILDPLATFORM golang:1.27.3-alpine AS source
+FROM --platform=$BUILDPLATFORM golang:1.27.4-alpine AS source
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
