@@ -7,6 +7,10 @@ and AutoThrottle adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Moving between pages fades the new page in instead of snapping to it, and on phones the menu slides away as it should.
+
 ### Fixed
 
 - A download client no longer ends up with the wrong limits when playback starts and stops within moments of each other.
