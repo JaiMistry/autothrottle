@@ -183,11 +183,18 @@ func (m *Manager) newWatcher(ms db.MediaServer, token string) (clients.SessionWa
 	}
 	switch ms.Type {
 	case "plex":
-		w = clients.NewPlexWatcher(ms.URL, token, ms.SkipLocalPlayback)
-	case "emby":
-		w = clients.NewEmbyWatcher(ms.URL, token, ms.SkipLocalPlayback)
-	case "jellyfin":
-		w = clients.NewJellyfinWatcher(ms.URL, token, ms.SkipLocalPlayback)
+		p := clients.NewPlexWatcher(ms.URL, token, ms.SkipLocalPlayback)
+		p.SkipAudioPlayback = ms.SkipAudioPlayback
+		w = p
+	case "emby", "jellyfin":
+		var e *clients.EmbyWatcher
+		if ms.Type == "emby" {
+			e = clients.NewEmbyWatcher(ms.URL, token, ms.SkipLocalPlayback)
+		} else {
+			e = clients.NewJellyfinWatcher(ms.URL, token, ms.SkipLocalPlayback)
+		}
+		e.SkipAudioPlayback = ms.SkipAudioPlayback
+		w = e
 	default:
 		return nil, fmt.Errorf("no watcher implementation for type %q", ms.Type)
 	}
@@ -334,9 +341,11 @@ func (m *Manager) fingerprint(ms db.MediaServer) (fp, token string) {
 		return "", ""
 	}
 	sep := "\x00"
-	local := "0"
-	if ms.SkipLocalPlayback {
-		local = "1"
+	flag := func(on bool) string {
+		if on {
+			return "1"
+		}
+		return "0"
 	}
-	return ms.URL + sep + token + sep + local, token
+	return ms.URL + sep + token + sep + flag(ms.SkipLocalPlayback) + flag(ms.SkipAudioPlayback), token
 }

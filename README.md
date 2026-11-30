@@ -34,6 +34,7 @@ AutoThrottle slows your download clients while playback is detected on your medi
 - **Autoplay-aware:** Back-to-back episodes being played will hold throttling, preventing unnecessary rate changes.
 - **Pause-aware:** A paused stream stays throttled until a 30-minute timeout.
 - **Local playback exemption:** Streams on your own network can be ignored, so only remote connections count.
+- **Audio exemption:** Music, audiobooks and podcasts can be ignored, since they barely use any bandwidth.
 - **Mappings:** Control which media servers throttle which download clients.
 - **Restart/crash-safe:** Rates are reapplied on startup, so nothing stays stuck slow.
 - **Throttle history:** A 7- and 30-day heatmap of when your downloads were held back.
@@ -46,7 +47,7 @@ AutoThrottle slows your download clients while playback is detected on your medi
 
 ### What counts as watching
 
-A stream counts while it is playing, buffering or paused on a media server you've added and mapped to a download client. With the local playback exemption on, streams from your own network don't count, so only the ones using your internet connection do.
+A stream counts while it is playing, buffering or paused on a media server you've added and mapped to a download client. With the local playback exemption on, streams from your own network don't count, so only the ones using your internet connection do. With the audio exemption on, music, audiobooks and podcasts don't count either.
 
 ### How fast it notices
 

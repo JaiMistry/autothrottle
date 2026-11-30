@@ -96,6 +96,8 @@ const MOVIE = { id: MEDIA.itemId, durationMs: MEDIA.durationMs };
 const EPISODE = { id: MEDIA.episodeId, durationMs: MEDIA.episodeDurationMs };
 // The show's last episode: nothing comes after it for autoplay to play.
 const FINALE = { id: MEDIA.finaleId, durationMs: MEDIA.finaleDurationMs };
+// A 90-second track in a music library, for the audio exemption.
+const TRACK = { id: MEDIA.trackId, durationMs: MEDIA.trackDurationMs };
 
 // A player keeps reporting progress while it plays; this does the same.
 // from is where it starts, in seconds.
@@ -769,10 +771,10 @@ function explainChromeFailure() {
 
     section('Local playback exemption');
     // The player runs on this machine, so the server sees local playback.
-    async function setExempt(on) {
+    async function setExempt(on, name = 'skip_local_playback') {
       await navigate('/configuration?tab=connections');
       await openSheet('button[hx-get^="/configuration/media-servers/"][hx-get$="/edit"]');
-      const box = await page.$('#ms-form [name=skip_local_playback]');
+      const box = await page.$(`#ms-form [name=${name}]`);
       if ((await box.evaluate((b) => b.checked)) !== on) await box.click();
       // A server restarted moments ago can still answer 503 while it
       // finishes starting, though it already reads as Idle.
@@ -796,6 +798,23 @@ function explainChromeFailure() {
     await local.stop();
     await setExempt(false);
 
+    section('Audio playback exemption');
+    // Counted first, so the track is known to play and throttle: its
+    // not throttling below is then the exemption's doing.
+    const counted = startPlayer(TRACK, 5);
+    check(!!(await throttledAgain()), 'a track throttles while audio counts');
+    await counted.stop();
+    check(!!(await releasedAgain()), 'and releases when it stops');
+    await setExempt(true, 'skip_audio_playback');
+    await navigate('/');
+    const song = startPlayer(TRACK, 5);
+    await sleep(7000);
+    const da = await dashboard();
+    check(da.hero === 'Nothing is throttled' && (await qbittorrent.limits()).down === 0,
+      'audio-only playback is ignored when the audio exemption is on', JSON.stringify(da));
+    await song.stop();
+    await setExempt(false, 'skip_audio_playback');
+
     section('Editing');
     // Only the connection's own fields need a new test; nothing is saved here.
     await navigate('/configuration?tab=connections');
@@ -806,6 +825,8 @@ function explainChromeFailure() {
     check(await canSave('#ms-form'), 'renaming a server needs no new test');
     await page.click('#ms-form [name=skip_local_playback]');
     check(await canSave('#ms-form'), 'nor does the local playback switch');
+    await page.click('#ms-form [name=skip_audio_playback]');
+    check(await canSave('#ms-form'), 'or the audio playback switch');
     await fill('#ms-form [name=url]', 'http://192.0.2.1:8096');
     check(!(await canSave('#ms-form')), 'changing its address does');
     await fill('#ms-form [name=url]', savedUrl);

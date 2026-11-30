@@ -159,6 +159,8 @@ def configure_plex():
          "language": "en-US", "location": "/media/movies"},
         {"name": "Shows", "type": "show", "agent": "tv.plex.agents.series", "scanner": "Plex TV Series",
          "language": "en-US", "location": "/media/tv"},
+        {"name": "Music", "type": "artist", "agent": "tv.plex.agents.music", "scanner": "Plex Music",
+         "language": "en-US", "location": "/media/music"},
     ]
     for library in libraries:
         q = urllib.parse.urlencode(library)
@@ -173,7 +175,7 @@ def configure_plex():
                 raise
         wait_for(f"Plex to accept the {library['name']} library", created)
 
-    item, episode, finale = {}, {}, {}
+    item, episode, finale, track = {}, {}, {}, {}
 
     def scanned():
         sections = {d["type"]: d["key"] for d in plex(f"{base}/library/sections")["MediaContainer"]["Directory"]}
@@ -184,7 +186,11 @@ def configure_plex():
             item.update(films[0])
         for e in episodes:
             {1: episode, 2: finale}.get(e.get("index"), {}).update(e)
-        return bool(films and episode and finale)
+        # type=10: the tracks, not the artist or album.
+        tracks = plex(f"{base}/library/sections/{sections['artist']}/all?type=10")["MediaContainer"].get("Metadata", [])
+        if tracks:
+            track.update(tracks[0])
+        return bool(films and episode and finale and track)
     wait_for("the library scans", scanned)
 
     # Matching and analysing the new item keeps Plex busy, and slow to
@@ -196,7 +202,8 @@ def configure_plex():
     write_env({"kind": "plex", "label": SERVER["label"], "base": base, "internal": SERVER["internal"],
                "itemId": item["ratingKey"], "itemName": item["title"], "durationMs": int(item.get("duration", 600000)),
                "episodeId": episode["ratingKey"], "episodeDurationMs": int(episode.get("duration", 600000)),
-               "finaleId": finale["ratingKey"], "finaleDurationMs": int(finale.get("duration", 600000))})
+               "finaleId": finale["ratingKey"], "finaleDurationMs": int(finale.get("duration", 600000)),
+               "trackId": track["ratingKey"], "trackDurationMs": int(track.get("duration", 90000))})
     log(f"ready: {item['title']}, server {identity['machineIdentifier'][:8]}…")
 
 
@@ -281,12 +288,14 @@ def configure():
          {"LibraryOptions": {"PathInfos": [{"Path": "/media/movies"}]}}, token=token)
     call("/Library/VirtualFolders?name=Shows&collectionType=tvshows&refreshLibrary=true",
          {"LibraryOptions": {"PathInfos": [{"Path": "/media/tv"}]}}, token=token)
+    call("/Library/VirtualFolders?name=Music&collectionType=music&refreshLibrary=true",
+         {"LibraryOptions": {"PathInfos": [{"Path": "/media/music"}]}}, token=token)
 
     def items_path(kind):
         return (f"/Items?Recursive=true&IncludeItemTypes={kind}&userId={user_id}" if MEDIA == "jellyfin"
                 else f"/Users/{user_id}/Items?Recursive=true&IncludeItemTypes={kind}")
 
-    item, episode, finale = {}, {}, {}
+    item, episode, finale, track = {}, {}, {}, {}
     asked = [time.time()]
 
     def scanned():
@@ -297,7 +306,11 @@ def configure():
         # Episode 2 is the show's last.
         for e in call(items_path("Episode"), token=token)["Items"]:
             {1: episode, 2: finale}.get(e.get("IndexNumber"), {}).update(e)
-        if item and episode and finale:
+        if not track:
+            tracks = call(items_path("Audio"), token=token)["Items"]
+            if tracks:
+                track.update(tracks[0])
+        if item and episode and finale and track:
             return True
         # Now and then Jellyfin 12 adds a library without scanning it.
         # Asking again is what a person would do.
@@ -319,7 +332,8 @@ def configure():
                # Ticks are 100 ns.
                "durationMs": item.get("RunTimeTicks", 6_000_000_000) // 10_000,
                "episodeId": episode["Id"], "episodeDurationMs": episode.get("RunTimeTicks", 6_000_000_000) // 10_000,
-               "finaleId": finale["Id"], "finaleDurationMs": finale.get("RunTimeTicks", 6_000_000_000) // 10_000})
+               "finaleId": finale["Id"], "finaleDurationMs": finale.get("RunTimeTicks", 6_000_000_000) // 10_000,
+               "trackId": track["Id"], "trackDurationMs": track.get("RunTimeTicks", 900_000_000) // 10_000})
     log(f"ready: {item['Name']}, API key ...{api_key[-4:]}")
 
 
