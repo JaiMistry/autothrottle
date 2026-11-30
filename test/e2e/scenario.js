@@ -799,6 +799,8 @@ function explainChromeFailure() {
     await setExempt(false);
 
     section('Audio playback exemption');
+    // Back from the server form setExempt saved, to where the checks read.
+    await navigate('/');
     check(!!(await releasedAgain()), 'nothing is throttled before the track starts',
       JSON.stringify({ dashboard: await dashboard(), sessions: await page.$$eval('.at-session-title', (es) => es.map((e) => e.textContent.trim())), qbittorrent: await qbittorrent.limits() }));
     // Counted first, so the track is known to play and throttle: its
