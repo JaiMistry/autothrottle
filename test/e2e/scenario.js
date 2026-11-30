@@ -799,12 +799,15 @@ function explainChromeFailure() {
     await setExempt(false);
 
     section('Audio playback exemption');
+    check(!!(await releasedAgain()), 'nothing is throttled before the track starts',
+      JSON.stringify({ dashboard: await dashboard(), sessions: await page.$$eval('.at-session-title', (es) => es.map((e) => e.textContent.trim())), qbittorrent: await qbittorrent.limits() }));
     // Counted first, so the track is known to play and throttle: its
     // not throttling below is then the exemption's doing.
     const counted = startPlayer(TRACK, 5);
     check(!!(await throttledAgain()), 'a track throttles while audio counts');
     await counted.stop();
-    check(!!(await releasedAgain()), 'and releases when it stops');
+    check(!!(await releasedAgain()), 'and releases when it stops',
+      JSON.stringify({ dashboard: await dashboard(), sessions: await page.$$eval('.at-session-title', (es) => es.map((e) => e.textContent.trim())), qbittorrent: await qbittorrent.limits() }));
     await setExempt(true, 'skip_audio_playback');
     await navigate('/');
     const song = startPlayer(TRACK, 5);
