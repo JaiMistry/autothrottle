@@ -299,10 +299,11 @@ def configure():
     asked = [time.time()]
 
     def scanned():
-        if not item:
-            items = call(items_path("Movie"), token=token)["Items"]
-            if items:
-                item.update(items[0])
+        # Read again each time: an item listed before the server has probed
+        # its file has no length yet, and a session then shows no timecode.
+        items = call(items_path("Movie"), token=token)["Items"]
+        if items:
+            item.update(items[0])
         # Episode 2 is the show's last.
         for e in call(items_path("Episode"), token=token)["Items"]:
             {1: episode, 2: finale}.get(e.get("IndexNumber"), {}).update(e)
@@ -310,7 +311,8 @@ def configure():
             tracks = call(items_path("Audio"), token=token)["Items"]
             if tracks:
                 track.update(tracks[0])
-        if item and episode and finale and track:
+        probed = all(v.get("RunTimeTicks") for v in (item, episode, finale))
+        if item and episode and finale and track and probed:
             return True
         # Now and then Jellyfin 12 adds a library without scanning it.
         # Asking again is what a person would do.
@@ -334,7 +336,8 @@ def configure():
                "episodeId": episode["Id"], "episodeDurationMs": episode.get("RunTimeTicks", 6_000_000_000) // 10_000,
                "finaleId": finale["Id"], "finaleDurationMs": finale.get("RunTimeTicks", 6_000_000_000) // 10_000,
                "trackId": track["Id"], "trackDurationMs": track.get("RunTimeTicks", 900_000_000) // 10_000})
-    log(f"ready: {item['Name']}, API key ...{api_key[-4:]}")
+    log(f"ready: {item['Name']} ({item['RunTimeTicks'] // 10_000_000} s, episodes {episode['RunTimeTicks'] // 10_000_000} s"
+        f" and {finale['RunTimeTicks'] // 10_000_000} s), API key ...{api_key[-4:]}")
 
 
 if __name__ == "__main__":
