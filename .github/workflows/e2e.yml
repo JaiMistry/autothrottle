@@ -72,7 +72,9 @@ jobs:
   report:
     name: Report
     needs: e2e
-    if: always() && (github.event_name == 'schedule' || inputs.latest) && (needs.e2e.result == 'success' || needs.e2e.result == 'failure')
+    # Only main's runs say anything about upstream: a branch being tested
+    # can fail for its own reasons.
+    if: always() && github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || inputs.latest) && (needs.e2e.result == 'success' || needs.e2e.result == 'failure')
     runs-on: ubuntu-latest
     permissions:
       actions: read
