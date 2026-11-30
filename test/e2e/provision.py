@@ -290,13 +290,24 @@ def configure():
          {"LibraryOptions": {"PathInfos": [{"Path": "/media/tv"}]}}, token=token)
     call("/Library/VirtualFolders?name=Music&collectionType=music&refreshLibrary=true",
          {"LibraryOptions": {"PathInfos": [{"Path": "/media/music"}]}}, token=token)
+    # Jellyfin files audiobooks in a books library; Emby has a library type
+    # of its own for them.
+    books_type = "books" if MEDIA == "jellyfin" else "audiobooks"
+    call(f"/Library/VirtualFolders?name=Audiobooks&collectionType={books_type}&refreshLibrary=true",
+         {"LibraryOptions": {"PathInfos": [{"Path": "/media/books"}]}}, token=token)
 
     def items_path(kind):
         return (f"/Items?Recursive=true&IncludeItemTypes={kind}&userId={user_id}" if MEDIA == "jellyfin"
                 else f"/Users/{user_id}/Items?Recursive=true&IncludeItemTypes={kind}")
 
-    item, episode, finale, track = {}, {}, {}, {}
+    item, episode, finale, track, book = {}, {}, {}, {}, {}
     asked = [time.time()]
+
+    # The audio item stored under a folder, whatever type the server gives
+    # it: a book can come back as Audio or AudioBook.
+    def audio_under(folder):
+        found = call(items_path("Audio,AudioBook") + "&Fields=Path,MediaType", token=token)["Items"]
+        return next((i for i in found if i.get("Path", "").startswith(folder + "/")), None)
 
     def scanned():
         # Read again each time: an item listed before the server has probed
@@ -307,12 +318,11 @@ def configure():
         # Episode 2 is the show's last.
         for e in call(items_path("Episode"), token=token)["Items"]:
             {1: episode, 2: finale}.get(e.get("IndexNumber"), {}).update(e)
-        if not track:
-            tracks = call(items_path("Audio"), token=token)["Items"]
-            if tracks:
-                track.update(tracks[0])
+        for found, folder in ((track, "/media/music"), (book, "/media/books")):
+            if not found:
+                found.update(audio_under(folder) or {})
         probed = all(v.get("RunTimeTicks") for v in (item, episode, finale))
-        if item and episode and finale and track and probed:
+        if item and episode and finale and track and book and probed:
             return True
         # Now and then Jellyfin 12 adds a library without scanning it.
         # Asking again is what a person would do.
@@ -335,7 +345,10 @@ def configure():
                "durationMs": item.get("RunTimeTicks", 6_000_000_000) // 10_000,
                "episodeId": episode["Id"], "episodeDurationMs": episode.get("RunTimeTicks", 6_000_000_000) // 10_000,
                "finaleId": finale["Id"], "finaleDurationMs": finale.get("RunTimeTicks", 6_000_000_000) // 10_000,
-               "trackId": track["Id"], "trackDurationMs": track.get("RunTimeTicks", 900_000_000) // 10_000})
+               "trackId": track["Id"], "trackDurationMs": track.get("RunTimeTicks", 900_000_000) // 10_000,
+               "bookId": book["Id"], "bookDurationMs": book.get("RunTimeTicks", 900_000_000) // 10_000})
+    # What the server calls a book, for the audio exemption to recognise.
+    log(f"audiobook: Type {book.get('Type')}, MediaType {book.get('MediaType')}")
     log(f"ready: {item['Name']} ({item['RunTimeTicks'] // 10_000_000} s, episodes {episode['RunTimeTicks'] // 10_000_000} s"
         f" and {finale['RunTimeTicks'] // 10_000_000} s), API key ...{api_key[-4:]}")
 

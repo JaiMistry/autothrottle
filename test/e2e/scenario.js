@@ -98,6 +98,9 @@ const EPISODE = { id: MEDIA.episodeId, durationMs: MEDIA.episodeDurationMs };
 const FINALE = { id: MEDIA.finaleId, durationMs: MEDIA.finaleDurationMs };
 // A 90-second track in a music library, for the audio exemption.
 const TRACK = { id: MEDIA.trackId, durationMs: MEDIA.trackDurationMs };
+// A 90-second audiobook in its own library, on Jellyfin and Emby. Plex
+// keeps audiobooks in a music library, as tracks, so the track covers it.
+const BOOK = MEDIA.bookId ? { id: MEDIA.bookId, durationMs: MEDIA.bookDurationMs } : null;
 
 // A player keeps reporting progress while it plays; this does the same.
 // from is where it starts, in seconds.
@@ -805,19 +808,24 @@ function explainChromeFailure() {
       JSON.stringify({ dashboard: await dashboard(), sessions: await page.$$eval('.at-session-title', (es) => es.map((e) => e.textContent.trim())), qbittorrent: await qbittorrent.limits() }));
     // Counted first, so the track is known to play and throttle: its
     // not throttling below is then the exemption's doing.
-    const counted = startPlayer(TRACK, 5);
-    check(!!(await throttledAgain()), 'a track throttles while audio counts');
-    await counted.stop();
-    check(!!(await releasedAgain()), 'and releases when it stops',
-      JSON.stringify({ dashboard: await dashboard(), sessions: await page.$$eval('.at-session-title', (es) => es.map((e) => e.textContent.trim())), qbittorrent: await qbittorrent.limits() }));
+    const audio = [['a track', TRACK], ...(BOOK ? [['an audiobook', BOOK]] : [])];
+    for (const [what, item] of audio) {
+      const counted = startPlayer(item, 5);
+      check(!!(await throttledAgain()), `${what} throttles while audio counts`);
+      await counted.stop();
+      check(!!(await releasedAgain()), 'and releases when it stops',
+        JSON.stringify({ dashboard: await dashboard(), sessions: await page.$$eval('.at-session-title', (es) => es.map((e) => e.textContent.trim())), qbittorrent: await qbittorrent.limits() }));
+    }
     await setExempt(true, 'skip_audio_playback');
     await navigate('/');
-    const song = startPlayer(TRACK, 5);
-    await sleep(7000);
-    const da = await dashboard();
-    check(da.hero === 'Nothing is throttled' && (await qbittorrent.limits()).down === 0,
-      'audio-only playback is ignored when the audio exemption is on', JSON.stringify(da));
-    await song.stop();
+    for (const [what, item] of audio) {
+      const ignored = startPlayer(item, 5);
+      await sleep(7000);
+      const da = await dashboard();
+      check(da.hero === 'Nothing is throttled' && (await qbittorrent.limits()).down === 0,
+        `${what} is ignored when the audio exemption is on`, JSON.stringify(da));
+      await ignored.stop();
+    }
     await setExempt(false, 'skip_audio_playback');
 
     section('Editing');
