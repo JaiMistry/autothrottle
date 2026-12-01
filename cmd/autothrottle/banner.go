@@ -40,7 +40,7 @@ func printBanner(out io.Writer, build version.Build, info startupInfo) {
 	b.WriteString("\n  Intelligently throttles download clients while a media server has active playback.\n\n")
 
 	runtimeDesc := fmt.Sprintf("%s %s/%s", build.Go, build.OS, build.Arch)
-	if build.Docker {
+	if build.Container != "" {
 		runtimeDesc += " (container)"
 	}
 
