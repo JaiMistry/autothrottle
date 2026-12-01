@@ -382,7 +382,10 @@
       <label class="at-check-label">
         <input class="at-checkbox" type="checkbox" name="skip_audio_playback" {{if .EditMediaServer.SkipAudioPlayback}}checked{{end}}>
         <span class="at-check-text">
-          <span>Ignore audio-only playback (music, audiobooks, podcasts)</span>
+          <span>Ignore audio-only playback<span class="at-hint">
+            <button type="button" class="at-hint-dot" aria-label="This includes music, audiobooks and podcasts." aria-describedby="hint-skip-audio">?</button>
+            <span class="at-hint-anchor"><span class="at-hint-bubble" id="hint-skip-audio" role="tooltip">This includes music, audiobooks and podcasts.</span></span>
+          </span></span>
         </span>
       </label>
       <label class="at-check-label">

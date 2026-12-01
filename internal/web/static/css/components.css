@@ -256,6 +256,11 @@ html[data-rail="collapsed"] .at-shell .at-rail-foot form { grid-row: 2; grid-col
   .at-ratepair .at-hint { position: static; }
   .at-ratepair .at-hint-anchor { left: 0; right: 0; width: auto; max-width: none; }
   .at-ratepair .at-hint-bubble { white-space: normal; }
+  /* The same for a checkbox's hint, against the whole label. */
+  .at-check-label { position: relative; }
+  .at-check-label .at-hint { position: static; }
+  .at-check-label .at-hint-anchor { left: 0; right: 0; width: auto; max-width: none; }
+  .at-check-label .at-hint-bubble { white-space: normal; }
 
   /* Compound selector: .at-tabs sets width later and would win on order. */
   .at-tabs.at-tabs--fill { width: 100%; }
