@@ -1,6 +1,8 @@
 package version
 
 import (
+	"os"
+	"path/filepath"
 	"runtime/debug"
 	"testing"
 	"time"
@@ -98,5 +100,32 @@ func TestCurrentShortensTheCommit(t *testing.T) {
 	Commit = "abc12"
 	if got := Current().Commit; got != "abc12" {
 		t.Errorf("a short stamp became %q", got)
+	}
+}
+
+// Each engine is told apart by the marker file it writes; none means not
+// in a container.
+func TestContainer(t *testing.T) {
+	cases := []struct {
+		name, marker, want string
+	}{
+		{"docker", ".dockerenv", "docker"},
+		{"podman", "run/.containerenv", "podman"},
+		{"neither", "", ""},
+	}
+	for _, c := range cases {
+		root := t.TempDir()
+		if c.marker != "" {
+			path := filepath.Join(root, c.marker)
+			if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(path, nil, 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if got := container(root); got != c.want {
+			t.Errorf("%s: container() = %q, want %q", c.name, got, c.want)
+		}
 	}
 }

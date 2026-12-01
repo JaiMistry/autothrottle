@@ -29,8 +29,8 @@ func (s *Server) aboutView() aboutView {
 	}
 
 	rt := fmt.Sprintf("%s · %s/%s", b.Go, b.OS, b.Arch)
-	if b.Docker {
-		rt += " · docker"
+	if b.Container != "" {
+		rt += " · " + b.Container
 	}
 
 	return aboutView{
