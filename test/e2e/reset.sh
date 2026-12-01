@@ -18,17 +18,50 @@ if [ "${E2E_LATEST:-}" = 1 ]; then
 fi
 up=(up -d --pull never)
 
-# Registries refuse a pull now and then (ghcr's "toomanyrequests" says to
-# retry within milliseconds), so the images are pulled first, retrying,
-# rather than let `up` fail the run. AutoThrottle is built, not pulled.
-pull_images() {
-  local attempt
+# Registries refuse a pull now and then: ghcr's "toomanyrequests" says to
+# retry within milliseconds, then can go on refusing for minutes. So each
+# image is pulled before `up` rather than let it fail the run, retrying
+# with longer waits, and from Docker Hub when ghcr refuses one linuxserver
+# publishes there too. AutoThrottle is built, not pulled.
+
+# mirror_of prints a copy of an image published elsewhere, or nothing.
+# Only linuxserver's are the same image on both (same digest); Jellyfin's
+# ghcr build differs from the one pinned, so it has none.
+mirror_of() {
+  case "$1" in
+    ghcr.io/linuxserver/*) echo "docker.io/linuxserver/${1#ghcr.io/linuxserver/}" ;;
+  esac
+}
+
+pull_one() {
+  local image=$1 mirror attempt
+  if [ "$policy" = missing ] && docker image inspect "$image" >/dev/null 2>&1; then
+    return 0
+  fi
+  mirror=$(mirror_of "$image")
   for attempt in 1 2 3; do
-    "${compose[@]}" pull --quiet --ignore-buildable --policy "$policy" && return 0
-    [ "$attempt" = 3 ] && return 1
-    echo "  pulling the images failed (attempt $attempt of 3); retrying in $((attempt * 15)) s"
-    sleep $((attempt * 15))
+    docker pull --quiet "$image" >/dev/null && return 0
+    if [ -n "$mirror" ] && docker pull --quiet "$mirror" >/dev/null; then
+      echo "  $image refused; pulled the same image from Docker Hub"
+      docker tag "$mirror" "$image"
+      return 0
+    fi
+    if [ "$attempt" = 3 ]; then
+      echo "  $image couldn't be pulled"
+      return 1
+    fi
+    echo "  pulling $image failed (attempt $attempt of 3); retrying in $((attempt * 30)) s"
+    sleep $((attempt * 30))
   done
+}
+
+pull_images() {
+  local image failed=0
+  for image in $("${compose[@]}" config --images); do
+    case "$image" in autothrottle*) continue ;; esac # built, not pulled
+    pull_one "$image" || failed=1
+  done
+  return "$failed"
 }
 
 export COMPOSE_PROFILES=jellyfin,emby,plex
