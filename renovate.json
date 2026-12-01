@@ -10,7 +10,7 @@
   "automergeStrategy": "squash",
   "platformAutomerge": false,
   "postUpdateOptions": ["gomodTidy"],
-  "constraints": { "npm": "^12.0.0" },
+  "constraints": { "npm": "^10" },
   "vulnerabilityAlerts": {
     "labels": ["security"],
     "schedule": ["at any time"],
@@ -44,6 +44,12 @@
       "matchPackageNames": ["plexinc/pms-docker"],
       "versioning": "regex:^(?<major>\\d+)\\.(?<minor>\\d+)\\.(?<patch>\\d+)\\.(?<build>\\d+)-[0-9a-f]+$",
       "allowedVersions": "/^\\d+\\.\\d+\\.\\d+\\.\\d+-[0-9a-f]+$/"
+    },
+    {
+      "description": "Renovate writes package-lock.json with the npm the CSS build uses (Node 22's npm 10, in the Dockerfile and windows.yml), not npm 12, which can't update Tailwind's lock file (npm/cli#9800, unreleased as of 12.2.3). Move it with the build's Node.",
+      "matchFileNames": ["renovate.json"],
+      "matchDepNames": ["npm"],
+      "allowedVersions": "^10"
     }
   ],
   "customManagers": [
