@@ -59,7 +59,7 @@ func TestEveryConnectionDot(t *testing.T) {
 
 func TestAuthSummary(t *testing.T) {
 	disabled := newAppWith(t, map[string]string{"AUTH_DISABLED": "true"})
-	expectBody(t, disabled.get("/configuration?tab=about"), "anyone who can reach this app is signed in")
+	expectBody(t, disabled.get("/configuration?tab=about"), `<span data-tone="critical">disabled</span>`)
 
 	app := newAppWith(t, nil)
 	app.post("/setup", app.setupForm("owner", "a-long-enough-password"))

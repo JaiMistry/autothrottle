@@ -90,7 +90,7 @@ func (s *Server) downloaderDot(dl db.Downloader) statusDot {
 func (s *Server) authSummary() string {
 	switch s.auth.Mode() {
 	case auth.ModeDisabled:
-		return "disabled · anyone who can reach this app is signed in"
+		return "disabled"
 	case auth.ModeEnvironment:
 		return "signed in as " + s.auth.Username() + " · credentials from the environment"
 	default:
@@ -108,6 +108,7 @@ type configPageData struct {
 	MediaServers      []mediaServerView
 	Downloaders       []downloaderView
 	AuthSummary       string
+	AuthTone          string // critical while sign-in is off
 	AuthNote          string
 	Update            updateView
 	MappingOn         map[string]bool
@@ -197,6 +198,7 @@ func (s *Server) buildConfigPageData(r *http.Request, tab string) (configPageDat
 		About:        s.aboutView(),
 		Uptime:       uptimeSince(s.startedAt),
 		AuthSummary:  s.authSummary(),
+		AuthTone:     tone(s.auth.Mode() == auth.ModeDisabled, "critical", ""),
 		AuthNote:     authNote(runtime.GOOS),
 		Update:       idleUpdate(),
 	}, nil
