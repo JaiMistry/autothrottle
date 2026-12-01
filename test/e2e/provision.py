@@ -265,12 +265,22 @@ def configure():
     # its own "ready" signal. Emby has none, so its public info stands in.
     ready = "/health" if MEDIA == "jellyfin" else "/System/Info/Public"
 
+    # The version is read in the same wait: Jellyfin can call itself healthy
+    # while its first-start migrations still drop the next connection.
+    info = {}
+
     def up():
         with urllib.request.urlopen(SERVER["base"] + ready, timeout=5) as resp:
-            return resp.status == 200
+            if resp.status != 200:
+                return False
+        with urllib.request.urlopen(SERVER["base"] + "/System/Info/Public", timeout=5) as resp:
+            try:
+                info.update(json.load(resp))
+            except ValueError:
+                return False
+        return True
     wait_for(SERVER["label"], up)
-    with urllib.request.urlopen(SERVER["base"] + "/System/Info/Public", timeout=5) as resp:
-        note_version(json.load(resp).get("Version"))
+    note_version(info.get("Version"))
 
     log(f"running {SERVER['label']}'s setup wizard")
     call("/Startup/Configuration", {"UICulture": "en-US", "MetadataCountryCode": "US", "PreferredMetadataLanguage": "en"})
