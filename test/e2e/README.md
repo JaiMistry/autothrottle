@@ -146,4 +146,4 @@ disk.
 | `run.sh` | Runs everything |
 | `reset.sh` | Rebuilds the stack from nothing, pulling its images with retries |
 | `pins_test.go` | Fails CI when a pin and the main README's supported versions disagree |
-| `fixtures/` | The test video, a 200 KB, ten-minute H.264 file, filed as a film (`movies/`) and as both episodes of a test show (`tv/`), the second being its last |
+| `fixtures/` | The test video, a 200 KB, ten-minute H.264 file, filed as a film (`movies/`) and as both episodes of a test show (`tv/`), the second being its last; and two 90 KB, 90-second tagged MP3s for the audio exemption: a track in a music library (`music/`) and, on Jellyfin and Emby, an audiobook in a books library (`books/`); Plex keeps audiobooks in a music library, as tracks |

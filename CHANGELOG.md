@@ -7,6 +7,10 @@ and AutoThrottle adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Each media server can ignore audio-only playback (music, audiobooks and podcasts), which barely uses bandwidth, so it doesn't throttle your download clients. It's off until you turn it on. ([#29])
+
 ### Changed
 
 - Moving between pages fades the new page in instead of snapping to it, and on phones the menu slides away as it should.
@@ -85,5 +89,6 @@ Initial release.
 [1.0.1]: https://github.com/JaiMistry/autothrottle/compare/v1.0.0...v1.0.1
 [1.0.0]: https://github.com/JaiMistry/autothrottle/releases/tag/v1.0.0
 [#6]: https://github.com/JaiMistry/autothrottle/issues/6
+[#29]: https://github.com/JaiMistry/autothrottle/issues/29
 [e47ea62]: https://github.com/JaiMistry/autothrottle/commit/e47ea620f51794f1491422bfd85687f848831e16
 [GO-2026-6859]: https://pkg.go.dev/vuln/GO-2026-6859

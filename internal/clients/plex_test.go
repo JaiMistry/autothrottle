@@ -446,7 +446,7 @@ func TestPlexSnapshot(t *testing.T) {
 	)
 	w := NewPlexWatcher(server.URL, "tok", true)
 	w.lastPos["ended"] = time.Second
-	w.localCache["ended"] = false
+	w.kinds["ended"] = plexKind{}
 
 	got, err := w.Snapshot(context.Background())
 	if err != nil {
@@ -467,7 +467,7 @@ func TestPlexSnapshot(t *testing.T) {
 	if _, ok := w.lastPos["ended"]; ok {
 		t.Error("an ended session's position was kept")
 	}
-	if local, ok := w.cachedLocal("local"); !ok || !local {
+	if kind, ok := w.cachedKind("local"); !ok || !kind.local {
 		t.Error("the snapshot did not record locality")
 	}
 

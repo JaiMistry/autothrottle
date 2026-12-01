@@ -12,6 +12,7 @@ type MediaServer struct {
 	URL                  string
 	CredentialEncrypted  string
 	SkipLocalPlayback    bool
+	SkipAudioPlayback    bool // music, audiobooks and podcasts
 	Enabled              bool
 	CreatedAt, UpdatedAt string
 }
@@ -48,9 +49,9 @@ type Event struct {
 
 func (d *DB) CreateMediaServer(m MediaServer) (int64, error) {
 	res, err := d.conn.Exec(
-		`INSERT INTO media_servers (name, type, url, credential_encrypted, skip_local_playback, enabled)
-		 VALUES (?, ?, ?, ?, ?, ?)`,
-		m.Name, m.Type, m.URL, m.CredentialEncrypted, m.SkipLocalPlayback, m.Enabled,
+		`INSERT INTO media_servers (name, type, url, credential_encrypted, skip_local_playback, skip_audio_playback, enabled)
+		 VALUES (?, ?, ?, ?, ?, ?, ?)`,
+		m.Name, m.Type, m.URL, m.CredentialEncrypted, m.SkipLocalPlayback, m.SkipAudioPlayback, m.Enabled,
 	)
 	if err != nil {
 		return 0, err
@@ -59,7 +60,7 @@ func (d *DB) CreateMediaServer(m MediaServer) (int64, error) {
 }
 
 func (d *DB) ListMediaServers() ([]MediaServer, error) {
-	rows, err := d.conn.Query(`SELECT id, name, type, url, credential_encrypted, skip_local_playback, enabled, created_at, updated_at FROM media_servers ORDER BY name COLLATE NOCASE`)
+	rows, err := d.conn.Query(`SELECT id, name, type, url, credential_encrypted, skip_local_playback, skip_audio_playback, enabled, created_at, updated_at FROM media_servers ORDER BY name COLLATE NOCASE`)
 	if err != nil {
 		return nil, err
 	}
@@ -68,7 +69,7 @@ func (d *DB) ListMediaServers() ([]MediaServer, error) {
 	var out []MediaServer
 	for rows.Next() {
 		var m MediaServer
-		if err := rows.Scan(&m.ID, &m.Name, &m.Type, &m.URL, &m.CredentialEncrypted, &m.SkipLocalPlayback, &m.Enabled, &m.CreatedAt, &m.UpdatedAt); err != nil {
+		if err := rows.Scan(&m.ID, &m.Name, &m.Type, &m.URL, &m.CredentialEncrypted, &m.SkipLocalPlayback, &m.SkipAudioPlayback, &m.Enabled, &m.CreatedAt, &m.UpdatedAt); err != nil {
 			return nil, err
 		}
 		out = append(out, m)
@@ -79,18 +80,18 @@ func (d *DB) ListMediaServers() ([]MediaServer, error) {
 func (d *DB) GetMediaServer(id int64) (MediaServer, error) {
 	var m MediaServer
 	err := d.conn.QueryRow(
-		`SELECT id, name, type, url, credential_encrypted, skip_local_playback, enabled, created_at, updated_at
+		`SELECT id, name, type, url, credential_encrypted, skip_local_playback, skip_audio_playback, enabled, created_at, updated_at
 		 FROM media_servers WHERE id = ?`, id,
-	).Scan(&m.ID, &m.Name, &m.Type, &m.URL, &m.CredentialEncrypted, &m.SkipLocalPlayback, &m.Enabled, &m.CreatedAt, &m.UpdatedAt)
+	).Scan(&m.ID, &m.Name, &m.Type, &m.URL, &m.CredentialEncrypted, &m.SkipLocalPlayback, &m.SkipAudioPlayback, &m.Enabled, &m.CreatedAt, &m.UpdatedAt)
 	return m, err
 }
 
 func (d *DB) UpdateMediaServer(m MediaServer) error {
 	_, err := d.conn.Exec(
 		`UPDATE media_servers SET name = ?, type = ?, url = ?, credential_encrypted = ?,
-		 skip_local_playback = ?, enabled = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+		 skip_local_playback = ?, skip_audio_playback = ?, enabled = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
 		 WHERE id = ?`,
-		m.Name, m.Type, m.URL, m.CredentialEncrypted, m.SkipLocalPlayback, m.Enabled, m.ID,
+		m.Name, m.Type, m.URL, m.CredentialEncrypted, m.SkipLocalPlayback, m.SkipAudioPlayback, m.Enabled, m.ID,
 	)
 	return err
 }

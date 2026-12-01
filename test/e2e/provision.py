@@ -159,6 +159,8 @@ def configure_plex():
          "language": "en-US", "location": "/media/movies"},
         {"name": "Shows", "type": "show", "agent": "tv.plex.agents.series", "scanner": "Plex TV Series",
          "language": "en-US", "location": "/media/tv"},
+        {"name": "Music", "type": "artist", "agent": "tv.plex.agents.music", "scanner": "Plex Music",
+         "language": "en-US", "location": "/media/music"},
     ]
     for library in libraries:
         q = urllib.parse.urlencode(library)
@@ -173,7 +175,7 @@ def configure_plex():
                 raise
         wait_for(f"Plex to accept the {library['name']} library", created)
 
-    item, episode, finale = {}, {}, {}
+    item, episode, finale, track = {}, {}, {}, {}
 
     def scanned():
         sections = {d["type"]: d["key"] for d in plex(f"{base}/library/sections")["MediaContainer"]["Directory"]}
@@ -184,7 +186,11 @@ def configure_plex():
             item.update(films[0])
         for e in episodes:
             {1: episode, 2: finale}.get(e.get("index"), {}).update(e)
-        return bool(films and episode and finale)
+        # type=10: the tracks, not the artist or album.
+        tracks = plex(f"{base}/library/sections/{sections['artist']}/all?type=10")["MediaContainer"].get("Metadata", [])
+        if tracks:
+            track.update(tracks[0])
+        return bool(films and episode and finale and track)
     wait_for("the library scans", scanned)
 
     # Matching and analysing the new item keeps Plex busy, and slow to
@@ -196,7 +202,8 @@ def configure_plex():
     write_env({"kind": "plex", "label": SERVER["label"], "base": base, "internal": SERVER["internal"],
                "itemId": item["ratingKey"], "itemName": item["title"], "durationMs": int(item.get("duration", 600000)),
                "episodeId": episode["ratingKey"], "episodeDurationMs": int(episode.get("duration", 600000)),
-               "finaleId": finale["ratingKey"], "finaleDurationMs": int(finale.get("duration", 600000))})
+               "finaleId": finale["ratingKey"], "finaleDurationMs": int(finale.get("duration", 600000)),
+               "trackId": track["ratingKey"], "trackDurationMs": int(track.get("duration", 90000))})
     log(f"ready: {item['title']}, server {identity['machineIdentifier'][:8]}…")
 
 
@@ -281,23 +288,41 @@ def configure():
          {"LibraryOptions": {"PathInfos": [{"Path": "/media/movies"}]}}, token=token)
     call("/Library/VirtualFolders?name=Shows&collectionType=tvshows&refreshLibrary=true",
          {"LibraryOptions": {"PathInfos": [{"Path": "/media/tv"}]}}, token=token)
+    call("/Library/VirtualFolders?name=Music&collectionType=music&refreshLibrary=true",
+         {"LibraryOptions": {"PathInfos": [{"Path": "/media/music"}]}}, token=token)
+    # Jellyfin files audiobooks in a books library; Emby has a library type
+    # of its own for them.
+    books_type = "books" if MEDIA == "jellyfin" else "audiobooks"
+    call(f"/Library/VirtualFolders?name=Audiobooks&collectionType={books_type}&refreshLibrary=true",
+         {"LibraryOptions": {"PathInfos": [{"Path": "/media/books"}]}}, token=token)
 
     def items_path(kind):
         return (f"/Items?Recursive=true&IncludeItemTypes={kind}&userId={user_id}" if MEDIA == "jellyfin"
                 else f"/Users/{user_id}/Items?Recursive=true&IncludeItemTypes={kind}")
 
-    item, episode, finale = {}, {}, {}
+    item, episode, finale, track, book = {}, {}, {}, {}, {}
     asked = [time.time()]
 
+    # The audio item stored under a folder, whatever type the server gives
+    # it: a book can come back as Audio or AudioBook.
+    def audio_under(folder):
+        found = call(items_path("Audio,AudioBook") + "&Fields=Path,MediaType", token=token)["Items"]
+        return next((i for i in found if i.get("Path", "").startswith(folder + "/")), None)
+
     def scanned():
-        if not item:
-            items = call(items_path("Movie"), token=token)["Items"]
-            if items:
-                item.update(items[0])
+        # Read again each time: an item listed before the server has probed
+        # its file has no length yet, and a session then shows no timecode.
+        items = call(items_path("Movie"), token=token)["Items"]
+        if items:
+            item.update(items[0])
         # Episode 2 is the show's last.
         for e in call(items_path("Episode"), token=token)["Items"]:
             {1: episode, 2: finale}.get(e.get("IndexNumber"), {}).update(e)
-        if item and episode and finale:
+        for found, folder in ((track, "/media/music"), (book, "/media/books")):
+            if not found:
+                found.update(audio_under(folder) or {})
+        probed = all(v.get("RunTimeTicks") for v in (item, episode, finale))
+        if item and episode and finale and track and book and probed:
             return True
         # Now and then Jellyfin 12 adds a library without scanning it.
         # Asking again is what a person would do.
@@ -319,8 +344,13 @@ def configure():
                # Ticks are 100 ns.
                "durationMs": item.get("RunTimeTicks", 6_000_000_000) // 10_000,
                "episodeId": episode["Id"], "episodeDurationMs": episode.get("RunTimeTicks", 6_000_000_000) // 10_000,
-               "finaleId": finale["Id"], "finaleDurationMs": finale.get("RunTimeTicks", 6_000_000_000) // 10_000})
-    log(f"ready: {item['Name']}, API key ...{api_key[-4:]}")
+               "finaleId": finale["Id"], "finaleDurationMs": finale.get("RunTimeTicks", 6_000_000_000) // 10_000,
+               "trackId": track["Id"], "trackDurationMs": track.get("RunTimeTicks", 900_000_000) // 10_000,
+               "bookId": book["Id"], "bookDurationMs": book.get("RunTimeTicks", 900_000_000) // 10_000})
+    # What the server calls a book, for the audio exemption to recognise.
+    log(f"audiobook: Type {book.get('Type')}, MediaType {book.get('MediaType')}")
+    log(f"ready: {item['Name']} ({item['RunTimeTicks'] // 10_000_000} s, episodes {episode['RunTimeTicks'] // 10_000_000} s"
+        f" and {finale['RunTimeTicks'] // 10_000_000} s), API key ...{api_key[-4:]}")
 
 
 if __name__ == "__main__":

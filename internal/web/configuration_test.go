@@ -369,3 +369,25 @@ func TestSavedEntryConnectionTest(t *testing.T) {
 	rec = app.post(fmt.Sprintf("/configuration/downloaders/%d/test", dl), nil)
 	expectBody(t, rec, `data-state="connected"`)
 }
+
+// The audio setting saves, shows in the table and the edit form, and is
+// off unless ticked.
+func TestMediaServerAudioSetting(t *testing.T) {
+	app := newApp(t)
+	expectRedirect(t, app.post("/configuration/media-servers", mediaServerForm("Living Room", "jellyfin", "http://jf.lan:8096", "secret-key")),
+		"/configuration?tab=connections")
+	servers, _ := app.db.ListMediaServers()
+	if len(servers) != 1 || servers[0].SkipAudioPlayback {
+		t.Fatalf("saved servers = %+v, want the audio setting off", servers)
+	}
+
+	form := mediaServerForm("Living Room", "jellyfin", "http://jf.lan:8096", "")
+	form.Set("id", fmt.Sprint(servers[0].ID))
+	form.Set("skip_audio_playback", "on")
+	expectRedirect(t, app.post("/configuration/media-servers", form), "/configuration?tab=connections")
+	if ms, _ := app.db.GetMediaServer(servers[0].ID); !ms.SkipAudioPlayback {
+		t.Fatalf("after ticking it: %+v", ms)
+	}
+	expectBody(t, app.get("/configuration?tab=connections"), "<th>Audio exempt</th>")
+	expectBody(t, app.get(fmt.Sprintf("/configuration/media-servers/%d/edit", servers[0].ID)), `name="skip_audio_playback" checked`)
+}

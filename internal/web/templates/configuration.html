@@ -237,7 +237,7 @@
     <header class="at-card-head"><h2 class="at-card-title">Media servers<span class="at-card-count">{{len .MediaServers}}</span></h2></header>
     <div class="at-tablewrap">
       <table class="at-table">
-        <thead><tr><th>Name</th><th>Type</th><th>URL</th><th>Local exempt</th><th>Sessions</th><th class="at-col-actions">Actions</th></tr></thead>
+        <thead><tr><th>Name</th><th>Type</th><th>URL</th><th>Local exempt</th><th>Audio exempt</th><th>Sessions</th><th class="at-col-actions">Actions</th></tr></thead>
         <tbody>
         {{range .MediaServers}}
           <tr>
@@ -245,6 +245,7 @@
             <td class="at-cell--mono at-cell--dim">{{.Type}}</td>
             <td class="at-cell--mono at-cell--dim">{{.URL}}</td>
             <td class="at-cell--dim">{{if .SkipLocalPlayback}}Yes{{else}}No{{end}}</td>
+            <td class="at-cell--dim">{{if .SkipAudioPlayback}}Yes{{else}}No{{end}}</td>
             <td class="at-cell--mono"><span id="sess-ms-{{.ID}}">{{.Sessions}}</span></td>
             <td>
               <span class="at-rowactions">
@@ -259,9 +260,9 @@
             </td>
           </tr>
           {{/* A test result lands under its row; nothing is rendered until then. */}}
-          <tr><td colspan="6" class="at-testcell"><div id="ms-test-{{.ID}}"></div></td></tr>
+          <tr><td colspan="7" class="at-testcell"><div id="ms-test-{{.ID}}"></div></td></tr>
         {{else}}
-          <tr><td colspan="6" class="at-table-empty" style="border-bottom:0">No media servers yet.</td></tr>
+          <tr><td colspan="7" class="at-table-empty" style="border-bottom:0">No media servers yet.</td></tr>
         {{end}}
         </tbody>
       </table>
@@ -376,6 +377,15 @@
         <input class="at-checkbox" type="checkbox" name="skip_local_playback" {{if .EditMediaServer.SkipLocalPlayback}}checked{{end}}>
         <span class="at-check-text">
           <span>Ignore local network playback</span>
+        </span>
+      </label>
+      <label class="at-check-label">
+        <input class="at-checkbox" type="checkbox" name="skip_audio_playback" {{if .EditMediaServer.SkipAudioPlayback}}checked{{end}}>
+        <span class="at-check-text">
+          <span>Ignore audio-only playback<span class="at-hint">
+            <button type="button" class="at-hint-dot" aria-label="This includes music, audiobooks and podcasts." aria-describedby="hint-skip-audio">?</button>
+            <span class="at-hint-anchor"><span class="at-hint-bubble" id="hint-skip-audio" role="tooltip">This includes music, audiobooks and podcasts.</span></span>
+          </span></span>
         </span>
       </label>
       <label class="at-check-label">

@@ -26,6 +26,7 @@ type mediaServerView struct {
 	ID                int64
 	Name, Type, URL   string
 	SkipLocalPlayback bool
+	SkipAudioPlayback bool
 	Enabled           bool
 	HasCredential     bool
 	Sessions          int
@@ -130,6 +131,7 @@ func toMediaServerView(ms db.MediaServer) mediaServerView {
 		Type:              ms.Type,
 		URL:               ms.URL,
 		SkipLocalPlayback: ms.SkipLocalPlayback,
+		SkipAudioPlayback: ms.SkipAudioPlayback,
 		Enabled:           ms.Enabled,
 		HasCredential:     ms.CredentialEncrypted != "",
 	}
@@ -371,6 +373,7 @@ func (s *Server) saveMediaServer(w http.ResponseWriter, r *http.Request) {
 	rawURL := strings.TrimSpace(r.FormValue("url"))
 	token := mediaServerCredential(r, msType)
 	skipLocal := r.FormValue("skip_local_playback") == "on"
+	skipAudio := r.FormValue("skip_audio_playback") == "on"
 	enabled := r.FormValue("enabled") == "on"
 
 	if name == "" || rawURL == "" || !clients.SupportedMediaServerType(msType) {
@@ -428,6 +431,7 @@ func (s *Server) saveMediaServer(w http.ResponseWriter, r *http.Request) {
 		URL:                 rawURL,
 		CredentialEncrypted: credentialEncrypted,
 		SkipLocalPlayback:   skipLocal,
+		SkipAudioPlayback:   skipAudio,
 		Enabled:             enabled,
 	}
 

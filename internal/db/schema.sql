@@ -5,6 +5,7 @@ CREATE TABLE IF NOT EXISTS media_servers (
     url TEXT NOT NULL,
     credential_encrypted TEXT NOT NULL,
     skip_local_playback INTEGER NOT NULL DEFAULT 0,
+    skip_audio_playback INTEGER NOT NULL DEFAULT 0,
     enabled INTEGER NOT NULL DEFAULT 1,
     created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
     updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))

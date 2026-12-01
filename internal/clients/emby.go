@@ -54,6 +54,17 @@ type embyNowPlaying struct {
 	Episode      *int   `json:"IndexNumber"`
 	RunTimeTicks int64  `json:"RunTimeTicks"` // .NET ticks, not ms
 	Type         string `json:"Type"`         // "Episode", "Movie", ...
+	MediaType    string `json:"MediaType"`    // "Video", "Audio", ...
+}
+
+// isAudio reports music, audiobooks and podcasts: MediaType "Audio", or
+// by type where a server leaves MediaType out ("Audio", Jellyfin's
+// "AudioBook"). A music video is video.
+func (item *embyNowPlaying) isAudio() bool {
+	if item == nil {
+		return false
+	}
+	return item.MediaType == "Audio" || item.Type == "Audio" || item.Type == "AudioBook"
 }
 
 // embySession is the subset of /Sessions this app reads.
