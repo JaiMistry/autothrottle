@@ -29,7 +29,7 @@ AutoThrottle slows your download clients while playback is detected on your medi
 
 ## ⭐ Features
 
-- **Live dashboard:** Monitor changes with live updates as they occur.
+- **Live dashboard:** Reactive UI with real-time updates as they occur.
 - **Near-real-time detection:** Listens to each server's live feed.
 - **Autoplay-aware:** Back-to-back episodes being played will hold throttling, preventing unnecessary rate changes.
 - **Pause-aware:** A paused stream stays throttled until a 30-minute timeout.
@@ -51,7 +51,7 @@ A stream counts while it is playing, buffering or paused on a media server you'v
 
 ### How fast it notices
 
-AutoThrottle holds a live connection to each server, and playback is detected in near-realtime. In addition, every 60 seconds it also re-reads each server's full session list, to catch anything the live feed missed.
+AutoThrottle holds a live connection to each server, and playback is detected in near real time. In addition, every 60 seconds it also re-reads each server's full session list, to catch anything the live feed missed.
 
 ### What it changes
 

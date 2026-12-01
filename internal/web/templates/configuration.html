@@ -48,7 +48,7 @@
     {{/* app.js ticks this forward from the boot timestamp. */}}
     {{template "readonly" dict "Label" "Uptime" "Value" .Uptime "Note" .About.BootNote "Tick" .About.BootUnix}}
     {{template "readonly" dict "Label" "Runtime" "Value" .About.Runtime "Note" "Currently running processes"}}
-    {{template "readonly" dict "Label" "Authentication" "Value" .AuthSummary "Note" .AuthNote}}
+    {{template "readonly" dict "Label" "Authentication" "Value" .AuthSummary "Tone" .AuthTone "Note" .AuthNote}}
     <div id="update-check">{{template "updatecheck" .Update}}</div>
   </section>
 </div>
@@ -110,7 +110,7 @@
 {{define "readonly"}}<div class="at-readonly">
   <span class="at-readonly-label">{{.Label}}</span>
   <span class="at-readonly-value">
-    <span{{if .Tick}} data-uptime-since="{{.Tick}}"{{end}}>{{.Value}}</span>
+    <span{{if .Tick}} data-uptime-since="{{.Tick}}"{{end}}{{if .Tone}} data-tone="{{.Tone}}"{{end}}>{{.Value}}</span>
     {{if .Note}}<span class="at-readonly-note">{{.Note}}</span>{{end}}
   </span>
 </div>{{end}}

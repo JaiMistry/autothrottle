@@ -14,6 +14,7 @@ and AutoThrottle adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - Moving between pages fades the new page in instead of snapping to it, and on phones the menu slides away as it should.
+- With sign-in turned off, About now just says "disabled", in red.
 
 ### Fixed
 
