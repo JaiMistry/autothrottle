@@ -10,7 +10,7 @@
   "automergeStrategy": "squash",
   "platformAutomerge": false,
   "postUpdateOptions": ["gomodTidy"],
-  "constraints": { "npm": "^10" },
+  "constraints": { "npm": "^12.0.0" },
   "vulnerabilityAlerts": {
     "labels": ["security"],
     "schedule": ["at any time"],
