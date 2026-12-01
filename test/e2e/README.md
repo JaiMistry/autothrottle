@@ -111,7 +111,11 @@ jobs couldn't pull their images opens none, since it tested nothing.
 The jobs sign in to ghcr.io with the workflow's own token, and to Docker Hub
 with `DOCKERHUB_PULL_TOKEN` (a read-only token, skipped when it isn't set),
 because the runners' shared addresses get rate-limited when they pull
-anonymously. A refused pull is retried up to three times.
+anonymously. Each image is pulled up to three times, 30 and then 60 seconds
+apart. When ghcr.io refuses a download client, the same image (same digest)
+is pulled from linuxserver's Docker Hub copy instead. The media servers have
+no such copy: Plex and Emby are only on Docker Hub, and Jellyfin's ghcr.io
+image is a different build from the one pinned.
 
 ## Plex
 
