@@ -7,6 +7,8 @@ and AutoThrottle adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-02
+
 ### Added
 
 - Each media server can ignore audio-only playback (music, audiobooks and podcasts), which barely uses bandwidth, so it doesn't throttle your download clients. It's off until you turn it on. ([#29])
@@ -81,7 +83,8 @@ Fixes a known vulnerability found in v1.1.2 by the weekly scan.
 
 Initial release.
 
-[Unreleased]: https://github.com/JaiMistry/autothrottle/compare/v1.1.3...HEAD
+[Unreleased]: https://github.com/JaiMistry/autothrottle/compare/v1.2.0...HEAD
+[1.2.0]: https://github.com/JaiMistry/autothrottle/compare/v1.1.3...v1.2.0
 [1.1.3]: https://github.com/JaiMistry/autothrottle/compare/v1.1.2...v1.1.3
 [1.1.2]: https://github.com/JaiMistry/autothrottle/compare/v1.1.1...v1.1.2
 [1.1.1]: https://github.com/JaiMistry/autothrottle/compare/v1.1.0...v1.1.1
