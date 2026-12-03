@@ -7,6 +7,8 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+
+	"github.com/JaiMistry/autothrottle/internal/db"
 )
 
 func mediaServerForm(name, msType, rawURL, key string) url.Values {
@@ -390,4 +392,64 @@ func TestMediaServerAudioSetting(t *testing.T) {
 	}
 	expectBody(t, app.get("/configuration?tab=connections"), "<th>Audio exempt</th>")
 	expectBody(t, app.get(fmt.Sprintf("/configuration/media-servers/%d/edit", servers[0].ID)), `name="skip_audio_playback" checked`)
+}
+
+// A rate that isn't a whole number from 0 up is refused, not saved as 0,
+// which would mean unlimited. Blank is 0.
+func TestDownloaderRatesAreChecked(t *testing.T) {
+	app := newApp(t)
+	form := func(down string) url.Values {
+		return url.Values{
+			"name": {"qBit"}, "type": {"qbittorrent"}, "url": {app.qbit.URL}, "enabled": {"on"},
+			"default_download_limit": {""}, "default_upload_limit": {"0"},
+			"backup_download_limit": {down}, "backup_upload_limit": {"300"},
+		}
+	}
+	for _, bad := range []string{"-5", "15OO", "1.5"} {
+		rec := app.post("/configuration/downloaders", form(bad))
+		expectStatus(t, rec, http.StatusUnprocessableEntity)
+		expectBody(t, rec, "Rates are whole numbers of KB/s")
+	}
+	if dls, _ := app.db.ListDownloaders(); len(dls) != 0 {
+		t.Fatalf("saved %+v from a bad rate", dls)
+	}
+	expectRedirect(t, app.post("/configuration/downloaders", form(" 1500 ")), "/configuration?tab=connections")
+	dls, _ := app.db.ListDownloaders()
+	if len(dls) != 1 || dls[0].BackupDownloadLimit != 1500 || dls[0].DefaultDownloadLimit != 0 {
+		t.Fatalf("saved %+v", dls)
+	}
+}
+
+// The form warns while both throttled rates are 0: throttling then slows
+// nothing. It starts shown for such a downloader, hidden otherwise.
+func TestThrottledRatesWarnWhenBothUnlimited(t *testing.T) {
+	app := newApp(t)
+	warning := "Both are 0, so throttling won&#39;t slow this client."
+	shown := `<span class="at-ratepair-note" data-tone="warn" data-ratewarn>`
+	hidden := `<span class="at-ratepair-note" data-tone="warn" data-ratewarn hidden>`
+
+	open, err := app.db.CreateDownloader(db.Downloader{Name: "Open", Type: "qbittorrent", URL: "http://open.lan", Enabled: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	edit := app.get(fmt.Sprintf("/configuration/downloaders/%d/edit", open)).Body.String()
+	if !strings.Contains(edit, shown) || !strings.Contains(edit, warning) {
+		t.Errorf("a downloader with both throttled rates at 0 doesn't show the warning")
+	}
+
+	form := url.Values{
+		"name": {"Capped"}, "type": {"qbittorrent"}, "url": {"http://capped.lan"}, "enabled": {"on"},
+		"backup_download_limit": {"0"}, "backup_upload_limit": {"300"},
+	}
+	expectRedirect(t, app.post("/configuration/downloaders", form), "/configuration?tab=connections")
+	var capped int64
+	dls, _ := app.db.ListDownloaders()
+	for _, dl := range dls {
+		if dl.Name == "Capped" {
+			capped = dl.ID
+		}
+	}
+	if body := app.get(fmt.Sprintf("/configuration/downloaders/%d/edit", capped)).Body.String(); !strings.Contains(body, hidden) {
+		t.Errorf("a downloader with a throttled rate set shows the warning")
+	}
 }

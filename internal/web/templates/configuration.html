@@ -155,7 +155,8 @@
   </div>
 </div>{{end}}
 
-{{/* Args: Legend, Tone, DownName, UpName, Down, Up, Note */}}
+{{/* Args: Legend, Tone, DownName, UpName, Down, Up, Note, and Warn: shown
+     while both rates are 0 (WarnOn for the first render, app.js after). */}}
 {{define "ratepair"}}<fieldset class="at-ratepair">
   {{if .Legend}}<legend class="at-ratepair-legend{{if ne .Tone "warn"}} at-ratepair-legend--default{{end}}">{{.Legend}}
     {{- if .Hint}}<span class="at-hint">
@@ -172,6 +173,7 @@
     {{template "ratefield" dict "Name" .DownName "Label" "Download" "Value" .Down "Dir" "down"}}
   </div>
   {{if .Note}}<span class="at-ratepair-note">{{.Note}}</span>{{end}}
+  {{if .Warn}}<span class="at-ratepair-note" data-tone="warn" data-ratewarn{{if not .WarnOn}} hidden{{end}}>{{.Warn}}</span>{{end}}
 </fieldset>{{end}}
 
 {{/* The Plex sign-in panel, swapped in place as the flow runs. */}}
@@ -437,7 +439,9 @@
         "HintLabel" "Applied while a mapped server is playing." "HintID" "hint-throttled-rates"
         "DownName" "backup_download_limit" "UpName" "backup_upload_limit"
         "Down" .EditDownloader.BackupDownloadLimit "Up" .EditDownloader.BackupUploadLimit
-        "Note" "Rates are KB/s. 0 means unlimited, and the field says so as you type."}}
+        "Note" "Rates are KB/s. 0 means unlimited, and the field says so as you type."
+        "Warn" "Both are 0, so throttling won't slow this client. Set at least one."
+        "WarnOn" (and (eq .EditDownloader.BackupDownloadLimit 0) (eq .EditDownloader.BackupUploadLimit 0))}}
       <label class="at-check-label">
         <input class="at-checkbox" type="checkbox" name="enabled" {{if .EditDownloader.Enabled}}checked{{end}}>
         <span class="at-check-text"><span>Enabled</span></span>

@@ -196,7 +196,7 @@ func TestDownloaderCredentialChoices(t *testing.T) {
 	dls, _ := app.db.ListDownloaders()
 
 	form = url.Values{"id": {fmt.Sprint(dls[0].ID)}, "name": {"qBit"}, "type": {"qbittorrent"}, "url": {app.qbit.URL},
-		"clear_credentials": {"on"}, "default_download_limit": {"-5"}, "default_upload_limit": {"lots"}}
+		"clear_credentials": {"on"}, "default_download_limit": {""}, "default_upload_limit": {"0"}}
 	expectRedirect(t, app.post("/configuration/downloaders", form), "/configuration?tab=connections")
 	got, _ := app.db.GetDownloader(dls[0].ID)
 	if got.CredentialEncrypted.Valid || got.DefaultDownloadLimit != 0 || got.DefaultUploadLimit != 0 {

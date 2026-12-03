@@ -959,6 +959,7 @@ html[data-rail="collapsed"] .at-shell .at-rail-foot form { grid-row: 2; grid-col
   pointer-events: none;
 }
 .at-ratepair-note { font-size: var(--text-caption); color: var(--text-faint); }
+.at-ratepair-note[data-tone="warn"] { color: var(--warn); }
 
 /* ── Tabs ────────────────────────────────────────────────────────── */
 

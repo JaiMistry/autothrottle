@@ -335,16 +335,18 @@ func (s *Server) savedConnection(w http.ResponseWriter, r *http.Request) {
 	s.renderFragment(w, "configuration", "connections", data)
 }
 
-func parseInt64Form(r *http.Request, name string) int64 {
+// parseRate reads a rate field in KB/s. Blank is 0, unlimited; anything
+// but a whole number from 0 up is refused, not saved as unlimited.
+func parseRate(r *http.Request, name string) (int64, bool) {
 	v := strings.TrimSpace(r.FormValue(name))
 	if v == "" {
-		return 0
+		return 0, true
 	}
 	n, err := strconv.ParseInt(v, 10, 64)
 	if err != nil || n < 0 {
-		return 0
+		return 0, false
 	}
-	return n
+	return n, true
 }
 
 // --- media servers ---
@@ -678,16 +680,26 @@ func (s *Server) saveDownloader(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	var rates [4]int64
+	for i, field := range []string{"default_download_limit", "default_upload_limit", "backup_download_limit", "backup_upload_limit"} {
+		n, ok := parseRate(r, field)
+		if !ok {
+			s.renderConfigError(w, r, "Rates are whole numbers of KB/s, 0 or more. 0 means unlimited.")
+			return
+		}
+		rates[i] = n
+	}
+
 	dl := db.Downloader{
 		ID:                   id,
 		Name:                 name,
 		Type:                 dlType,
 		URL:                  rawURL,
 		CredentialEncrypted:  credentialEncrypted,
-		DefaultDownloadLimit: parseInt64Form(r, "default_download_limit"),
-		DefaultUploadLimit:   parseInt64Form(r, "default_upload_limit"),
-		BackupDownloadLimit:  parseInt64Form(r, "backup_download_limit"),
-		BackupUploadLimit:    parseInt64Form(r, "backup_upload_limit"),
+		DefaultDownloadLimit: rates[0],
+		DefaultUploadLimit:   rates[1],
+		BackupDownloadLimit:  rates[2],
+		BackupUploadLimit:    rates[3],
 		Enabled:              enabled,
 	}
 

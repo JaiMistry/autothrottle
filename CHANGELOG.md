@@ -7,6 +7,10 @@ and AutoThrottle adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- A download client's rate fields now refuse a negative or non-numeric value instead of saving it as unlimited, and the form warns while both throttled rates are 0, since throttling then slows nothing.
+
 ## [1.2.0] - 2026-12-02
 
 ### Added

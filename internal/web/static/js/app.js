@@ -931,6 +931,17 @@
   });
 })();
 
+// A rate pair with both rates at 0 (unlimited) slows nothing: its warning
+// shows while that's so.
+document.addEventListener("input", function (e) {
+  var pair = e.target.closest && e.target.closest(".at-ratepair");
+  var warn = pair && pair.querySelector("[data-ratewarn]");
+  if (!warn) return;
+  warn.hidden = !Array.prototype.every.call(pair.querySelectorAll("input[type=number]"), function (el) {
+    return el.value === "" || Number(el.value) === 0;
+  });
+});
+
 /* ── Live updates ───────────────────────────────────────────────
    One event stream per visible tab names what changed ("dashboard",
    "logs", "history"); each live block then fetches its own fragment.
