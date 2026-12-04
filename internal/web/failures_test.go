@@ -412,3 +412,29 @@ func TestHistoryCountsTheRunInProgress(t *testing.T) {
 	}
 	t.Fatal("no hour in progress found")
 }
+
+// A server whose feed and re-reads both fail reads unreachable, not
+// Playing, though the throttle holds on its last sessions; one whose feed
+// alone dropped still reads Playing, since the re-reads see the sessions.
+func TestDashboardUnreachableServerHoldingPlayback(t *testing.T) {
+	app := newApp(t)
+	ms := app.mediaServer("Jelly", "jellyfin", "http://jf.lan")
+	app.watchers.running[ms], app.watchers.dropped[ms] = true, true
+	app.sched.HandleSessionEvent(ms, clients.Session{Key: "s", Title: "Andor"}, true)
+
+	if states := rowStates(app.get("/dashboard/live").Body.String(), "at-serverrow"); len(states) != 1 || states[0] != "playing" {
+		t.Errorf("feed down, re-reads fine: rows %v, want playing", states)
+	}
+
+	app.watchers.lost[ms] = true
+	live := app.get("/dashboard/live").Body.String()
+	if states := rowStates(live, "at-serverrow"); len(states) != 1 || states[0] != "unreachable" {
+		t.Errorf("both failing: rows %v, want unreachable", states)
+	}
+	if !strings.Contains(live, "Unreachable. Holding the throttle from the last playback seen.") {
+		t.Error("the row doesn't say the throttle is holding")
+	}
+	if app.sched.ActiveSessionCount(ms) != 1 {
+		t.Error("the held session was dropped")
+	}
+}

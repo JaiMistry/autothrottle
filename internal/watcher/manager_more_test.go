@@ -161,3 +161,22 @@ func TestPauseStoreRoundTrip(t *testing.T) {
 		t.Error("loaded from a closed database")
 	}
 }
+
+// A server whose re-reads fail reports Unreachable through Connection,
+// and stops once they succeed again.
+func TestConnectionReportsLostContact(t *testing.T) {
+	m, database, _, key := newTestManager(t)
+	m.reconcileEvery = 5 * time.Millisecond
+	id := addServer(t, database, key, "Plex", "http://plex.invalid:32400", false)
+	w := &fakeWatcher{err: errors.New("connection refused"), snapshot: sessionsFrom("s")}
+	m.mu.Lock()
+	m.running[id] = handle{cancel: func() {}, watcher: w}
+	m.mu.Unlock()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go m.reconcileSessions(ctx, id, "Plex", w)
+
+	eventually(t, "the lost contact to show", func() bool { s, _ := m.Connection(id); return s.Unreachable })
+	w.setErr(nil)
+	eventually(t, "the contact to come back", func() bool { s, _ := m.Connection(id); return !s.Unreachable })
+}

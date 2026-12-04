@@ -25,6 +25,7 @@ type fakeWatchers struct {
 	reconciles int
 	running    map[int64]bool
 	dropped    map[int64]bool // running, but its live connection is down
+	lost       map[int64]bool // and its session re-reads fail too
 }
 
 func (f *fakeWatchers) Reconcile() {
@@ -42,7 +43,7 @@ func (f *fakeWatchers) Running(id int64) bool {
 func (f *fakeWatchers) Connection(id int64) (clients.ConnectionState, bool) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return clients.ConnectionState{Connected: !f.dropped[id]}, true
+	return clients.ConnectionState{Connected: !f.dropped[id], Unreachable: f.lost[id]}, true
 }
 
 // testApp is the real router over a real database and scheduler. Only
@@ -95,7 +96,7 @@ func newAppWith(t *testing.T, env map[string]string) *testApp {
 	key := []byte("0123456789abcdef0123456789abcdef")
 	sched := scheduler.New(database, key, settings.New(database))
 	sched.SetRestoreDelay(0)
-	watchers := &fakeWatchers{running: map[int64]bool{}, dropped: map[int64]bool{}}
+	watchers := &fakeWatchers{running: map[int64]bool{}, dropped: map[int64]bool{}, lost: map[int64]bool{}}
 	srv, err := New(database, authenticator, key, sched, watchers)
 	if err != nil {
 		t.Fatalf("building server: %v", err)

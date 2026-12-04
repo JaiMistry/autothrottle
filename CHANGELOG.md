@@ -10,6 +10,7 @@ and AutoThrottle adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - A download client's rate fields now refuse a negative or non-numeric value instead of saving it as unlimited, and the form warns while both throttled rates are 0, since throttling then slows nothing.
+- A media server that stops answering altogether now shows on the Dashboard as unreachable, holding the throttle from the last playback seen, instead of still reading Playing.
 
 ## [1.2.0] - 2026-12-02
 

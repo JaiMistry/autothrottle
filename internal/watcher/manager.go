@@ -48,6 +48,8 @@ type Manager struct {
 	mu      sync.Mutex
 	root    context.Context
 	running map[int64]handle
+	// lost holds the servers whose session re-reads are failing.
+	lost map[int64]bool
 
 	notify live.Notifier
 	// reconcileEvery is the snapshot interval; a field so tests can
@@ -65,6 +67,7 @@ func NewManager(database *db.DB, encryptionKey []byte, sched sink) *Manager {
 		encryptionKey:  encryptionKey,
 		sched:          sched,
 		running:        make(map[int64]handle),
+		lost:           make(map[int64]bool),
 		reconcileEvery: settings.SessionReconcileInterval,
 	}
 }
@@ -144,6 +147,7 @@ func (m *Manager) Reconcile() {
 		}
 		h.cancel()
 		delete(m.running, id)
+		delete(m.lost, id)
 		// Its sessions would otherwise keep downloaders throttled forever.
 		m.sched.ClearSessions(id)
 		slog.Info("watcher: stopped", "media_server_id", id)
@@ -170,6 +174,7 @@ func (m *Manager) Reconcile() {
 		go m.reconcileSessions(ctx, id, ms.Name, w)
 
 		m.running[id] = handle{cancel: cancel, fingerprint: fingerprint, watcher: w}
+		delete(m.lost, id) // a new watcher starts with a clean slate
 		slog.Info("watcher: started", "media_server", ms.Name, "url", ms.URL)
 	}
 }
@@ -250,6 +255,7 @@ func (m *Manager) reconcileSessions(ctx context.Context, mediaServerID int64, na
 			// Only the first reaches the Logs page.
 			if failures == 0 {
 				m.note("warn", fmt.Sprintf("Lost contact with %s. Playback there will not be noticed until it answers again.", name), mediaServerID)
+				m.setLost(mediaServerID, true)
 			}
 			failures++
 			continue
@@ -257,6 +263,7 @@ func (m *Manager) reconcileSessions(ctx context.Context, mediaServerID int64, na
 		if failures > 0 {
 			slog.Info("watcher: session reconciliation recovered", "media_server", name, "after_failures", failures)
 			m.note("info", fmt.Sprintf("Back in contact with %s", name), mediaServerID)
+			m.setLost(mediaServerID, false)
 			failures = 0
 		}
 	}
@@ -329,7 +336,20 @@ func (m *Manager) Connection(mediaServerID int64) (clients.ConnectionState, bool
 	if !running {
 		return clients.ConnectionState{}, false
 	}
-	return h.watcher.Connection(), true
+	state := h.watcher.Connection()
+	state.Unreachable = m.lost[mediaServerID]
+	return state, true
+}
+
+// setLost records whether a server's session re-reads are failing.
+func (m *Manager) setLost(mediaServerID int64, lost bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if lost {
+		m.lost[mediaServerID] = true
+	} else {
+		delete(m.lost, mediaServerID)
+	}
 }
 
 // fingerprint is the config a watcher is built from, and the decrypted
