@@ -22,6 +22,9 @@ import (
 
 const testConnectionTimeout = 10 * time.Second
 
+// probeWriteMargin is the time left to write a test's answer once it's done.
+const probeWriteMargin = 5 * time.Second
+
 type mediaServerView struct {
 	ID                int64
 	Name, Type, URL   string
@@ -540,6 +543,9 @@ func sameOrigin(a, b string) bool {
 
 // probe runs one connection test and writes its result.
 func (s *Server) probe(w http.ResponseWriter, r *http.Request, kind probeKind, target, okMessage string, test func(context.Context) error) {
+	// The server's write timeout runs from the request's start and is no
+	// longer than a test may take, so a slow test's answer would be cut off.
+	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(testConnectionTimeout + probeWriteMargin))
 	ctx, cancel := context.WithTimeout(r.Context(), testConnectionTimeout)
 	defer cancel()
 	started := time.Now()

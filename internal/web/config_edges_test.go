@@ -1,13 +1,16 @@
 package web
 
 import (
+	"context"
 	"database/sql"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/JaiMistry/autothrottle/internal/clients"
 	"github.com/JaiMistry/autothrottle/internal/crypto"
@@ -250,4 +253,29 @@ func (a *testApp) decrypt(sealed string) string {
 		a.t.Fatal(err)
 	}
 	return token
+}
+
+// A connection test that takes longer than the server's write timeout
+// still gets its answer to the browser.
+func TestASlowConnectionTestStillAnswers(t *testing.T) {
+	app := newApp(t)
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		app.srv.probe(w, r, probeDownloader, "http://slow.lan", "Connected", func(context.Context) error {
+			time.Sleep(300 * time.Millisecond)
+			return nil
+		})
+	}))
+	srv.Config.WriteTimeout = 100 * time.Millisecond
+	srv.Start()
+	defer srv.Close()
+
+	res, err := http.Get(srv.URL)
+	if err != nil {
+		t.Fatalf("the answer was cut off: %v", err)
+	}
+	defer func() { _ = res.Body.Close() }()
+	body, err := io.ReadAll(res.Body)
+	if err != nil || !strings.Contains(string(body), "Connected") {
+		t.Errorf("body %q, err %v", body, err)
+	}
 }
