@@ -53,13 +53,14 @@ With `KEEP=1`, the stack is on these ports:
 
 **Throttling**
 - Docker's health check calling AutoThrottle healthy
-- Playback throttling all three download clients, with the limits checked on each client
+- Playback throttling all three download clients, with the limits checked on each client (Transmission's in its own kB of 1,000 bytes, so 900 KB/s reads 922 there)
 - The Dashboard showing the throttle within 1.5 seconds, without a reload, in its headline and the status beside the title
 - The playback position and session timer advancing
 - A paused session keeping the throttle on, with its timecode standing still
 - Disabling throttling from the Dashboard and resuming from the banner, on any page, without nesting a second page
 - Default rates coming back at once when a film stops
 - Local playback being ignored when that option is on
+- Audio-only playback, a track and on Jellyfin and Emby an audiobook, throttling while it counts, releasing when it stops, and being ignored once that option is on
 
 **Between episodes**
 - An episode stopped partway releasing at once
@@ -80,7 +81,7 @@ With `KEEP=1`, the stack is on these ports:
 - A background tab closing its stream and catching up when it comes back
 
 **Editing**
-- Which changes need a new connection test: an address, username or password does; a name, rates or the local playback switch don't
+- Which changes need a new connection test: an address, username or password does; a name, rates, or the local or audio playback switch don't
 
 **Everything else**
 - The log, with each throttle and restore and its cause, clearing it, and new events appearing live
