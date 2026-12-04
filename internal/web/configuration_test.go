@@ -453,3 +453,22 @@ func TestThrottledRatesWarnWhenBothUnlimited(t *testing.T) {
 		t.Errorf("a downloader with a throttled rate set shows the warning")
 	}
 }
+
+// Transmission's form explains why its own number reads a little higher:
+// the hint renders for Transmission and starts hidden for the others.
+func TestTransmissionUnitsHint(t *testing.T) {
+	app := newApp(t)
+	hint := "Transmission counts a kB as 1,000 bytes, not 1,024"
+	for typ, hidden := range map[string]bool{"transmission": false, "qbittorrent": true, "deluge": true} {
+		id, err := app.db.CreateDownloader(db.Downloader{Name: typ, Type: typ, URL: "http://" + typ + ".lan", Enabled: true, BackupDownloadLimit: 900})
+		if err != nil {
+			t.Fatal(err)
+		}
+		body := app.get(fmt.Sprintf("/configuration/downloaders/%d/edit", id)).Body.String()
+		open := `<span class="at-hint" data-types="transmission">`
+		closed := `<span class="at-hint" data-types="transmission" hidden>`
+		if !strings.Contains(body, hint) || (hidden && !strings.Contains(body, closed)) || (!hidden && !strings.Contains(body, open)) {
+			t.Errorf("%s: hint shown=%v wanted shown=%v", typ, strings.Contains(body, open), !hidden)
+		}
+	}
+}

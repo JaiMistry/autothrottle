@@ -156,7 +156,9 @@
 </div>{{end}}
 
 {{/* Args: Legend, Tone, DownName, UpName, Down, Up, Note, and Warn: shown
-     while both rates are 0 (WarnOn for the first render, app.js after). */}}
+     while both rates are 0 (WarnOn for the first render, app.js after).
+     NoteHint ends the note with a hint for the types in NoteHintTypes only,
+     NoteHintOn saying whether the first render is one of them. */}}
 {{define "ratepair"}}<fieldset class="at-ratepair">
   {{if .Legend}}<legend class="at-ratepair-legend{{if ne .Tone "warn"}} at-ratepair-legend--default{{end}}">{{.Legend}}
     {{- if .Hint}}<span class="at-hint">
@@ -172,7 +174,12 @@
     {{template "ratefield" dict "Name" .UpName "Label" "Upload" "Value" .Up "Dir" "up"}}
     {{template "ratefield" dict "Name" .DownName "Label" "Download" "Value" .Down "Dir" "down"}}
   </div>
-  {{if .Note}}<span class="at-ratepair-note">{{.Note}}</span>{{end}}
+  {{if .Note}}<span class="at-ratepair-note">{{.Note}}
+    {{- if .NoteHint}}<span class="at-hint" data-types="{{.NoteHintTypes}}"{{if not .NoteHintOn}} hidden{{end}}>
+      <button type="button" class="at-hint-dot" aria-label="{{.NoteHint}}" aria-describedby="{{.NoteHintID}}">?</button>
+      <span class="at-hint-anchor"><span class="at-hint-bubble" id="{{.NoteHintID}}" role="tooltip">{{.NoteHint}}</span></span>
+    </span>{{end -}}
+  </span>{{end}}
   {{if .Warn}}<span class="at-ratepair-note" data-tone="warn" data-ratewarn{{if not .WarnOn}} hidden{{end}}>{{.Warn}}</span>{{end}}
 </fieldset>{{end}}
 
@@ -440,6 +447,9 @@
         "DownName" "backup_download_limit" "UpName" "backup_upload_limit"
         "Down" .EditDownloader.BackupDownloadLimit "Up" .EditDownloader.BackupUploadLimit
         "Note" "Rates are KB/s. 0 means unlimited, and the field says so as you type."
+        "NoteHint" "Transmission counts a kB as 1,000 bytes, not 1,024, so it shows a slightly higher number than you set here, such as 922 for 900. The speed is the same as on qBittorrent and Deluge."
+        "NoteHintID" "hint-transmission-units" "NoteHintTypes" "transmission"
+        "NoteHintOn" (eq .EditDownloader.Type "transmission")
         "Warn" "Both are 0, so throttling won't slow this client. Set at least one."
         "WarnOn" (and (eq .EditDownloader.BackupDownloadLimit 0) (eq .EditDownloader.BackupUploadLimit 0))}}
       <label class="at-check-label">

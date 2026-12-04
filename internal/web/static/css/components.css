@@ -894,12 +894,13 @@ html[data-rail="collapsed"] .at-shell .at-rail-foot form { grid-row: 2; grid-col
 }
 .at-hint:hover .at-hint-anchor,
 .at-hint:focus-within .at-hint-anchor { opacity: 1; visibility: visible; pointer-events: auto; }
-/* A checkbox's hint ends its label, which can sit at the drawer's right
-   edge: its bubble starts at the label instead, and wraps to fit it. */
-.at-check-label { position: relative; }
-.at-check-label .at-hint { position: static; }
-.at-check-label .at-hint-anchor { left: 0; max-width: 100%; }
-.at-check-label .at-hint-bubble { white-space: normal; }
+/* A hint that ends a checkbox's label or a rate note can sit at the
+   drawer's right edge: its bubble starts at the label or note instead,
+   and wraps to fit it. */
+.at-check-label, .at-ratepair-note { position: relative; }
+.at-check-label .at-hint, .at-ratepair-note .at-hint { position: static; }
+.at-check-label .at-hint-anchor, .at-ratepair-note .at-hint-anchor { left: 0; max-width: 100%; }
+.at-check-label .at-hint-bubble, .at-ratepair-note .at-hint-bubble { white-space: normal; }
 .at-hint-link { color: var(--accent); text-decoration: none; border-bottom: 1px solid color-mix(in srgb, var(--accent) 45%, transparent); }
 .at-hint-link:hover { color: var(--accent); }
 .at-ratepair-grid {
