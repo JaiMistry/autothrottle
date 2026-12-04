@@ -901,6 +901,8 @@ html[data-rail="collapsed"] .at-shell .at-rail-foot form { grid-row: 2; grid-col
 .at-check-label .at-hint, .at-ratepair-note .at-hint { position: static; }
 .at-check-label .at-hint-anchor, .at-ratepair-note .at-hint-anchor { left: 0; max-width: 100%; }
 .at-check-label .at-hint-bubble, .at-ratepair-note .at-hint-bubble { white-space: normal; }
+/* Balanced lines keep a hint beside its note's last words, not alone on a line. */
+.at-ratepair-note:has(> .at-hint:not([hidden])) { text-wrap: balance; }
 .at-hint-link { color: var(--accent); text-decoration: none; border-bottom: 1px solid color-mix(in srgb, var(--accent) 45%, transparent); }
 .at-hint-link:hover { color: var(--accent); }
 .at-ratepair-grid {
