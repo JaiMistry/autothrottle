@@ -129,3 +129,35 @@ func TestWatchersUseThePausedSessionTimeout(t *testing.T) {
 		t.Errorf("pausedSessionTimeout = %s, the README promises 30 minutes", pausedSessionTimeout)
 	}
 }
+
+// countingStore counts the prunes a pausedTracker asks of its store.
+type countingStore struct{ retains int }
+
+func (c *countingStore) Load() (map[string]PausedSession, error) { return nil, nil }
+func (c *countingStore) Save(string, PausedSession) error        { return nil }
+func (c *countingStore) Delete(string) error                     { return nil }
+func (c *countingStore) Retain(map[string]bool) error            { c.retains++; return nil }
+
+// Jellyfin and Emby report every 1.5 s: the store is pruned when the set
+// of sessions changes, not on every report.
+func TestPausedTrackerPrunesTheStoreOnlyOnChange(t *testing.T) {
+	store := &countingStore{}
+	tracker := newPausedTracker(time.Minute)
+	tracker.store = store
+
+	for range 3 {
+		tracker.retain(map[string]bool{"a": true, "b": true})
+	}
+	if store.retains != 1 {
+		t.Errorf("an unchanged set pruned the store %d times, want once", store.retains)
+	}
+	tracker.retain(map[string]bool{"a": true})
+	tracker.retain(map[string]bool{"a": true, "c": true})
+	if store.retains != 3 {
+		t.Errorf("pruned %d times after two changes, want 3", store.retains)
+	}
+	tracker.retain(map[string]bool{})
+	if store.retains != 4 {
+		t.Errorf("pruned %d times after every session ended, want 4", store.retains)
+	}
+}
