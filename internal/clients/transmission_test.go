@@ -178,8 +178,9 @@ func TestSetTransmissionLimitsEnablesAndDisables(t *testing.T) {
 	if !ok {
 		t.Fatalf("arguments decoded as %T", req.Arguments)
 	}
-	if args["speed-limit-down"] != float64(500) || args["speed-limit-up"] != float64(100) {
-		t.Errorf("limits = down %v up %v, want 500/100", args["speed-limit-down"], args["speed-limit-up"])
+	// Transmission's kB is 1,000 bytes; AutoThrottle's is 1,024.
+	if args["speed-limit-down"] != float64(512) || args["speed-limit-up"] != float64(102) {
+		t.Errorf("limits = down %v up %v, want 512/102: 500/100 KB/s in Transmission's units", args["speed-limit-down"], args["speed-limit-up"])
 	}
 	if args["speed-limit-down-enabled"] != true || args["speed-limit-up-enabled"] != true {
 		t.Errorf("limits were not enabled: %v", args)

@@ -41,15 +41,22 @@ func TestTransmission(ctx context.Context, baseURL, username, password string) e
 // would stop all traffic.
 func SetTransmissionLimits(ctx context.Context, baseURL, username, password string, downloadLimitKBps, uploadLimitKBps int64) error {
 	args := map[string]any{
-		"speed-limit-down":         downloadLimitKBps,
+		"speed-limit-down":         transmissionRate(downloadLimitKBps),
 		"speed-limit-down-enabled": downloadLimitKBps > 0,
-		"speed-limit-up":           uploadLimitKBps,
+		"speed-limit-up":           transmissionRate(uploadLimitKBps),
 		"speed-limit-up-enabled":   uploadLimitKBps > 0,
 	}
 	if _, err := transmissionCall(ctx, baseURL, username, password, "session-set", args); err != nil {
 		return fmt.Errorf("setting speed limits: %w", err)
 	}
 	return nil
+}
+
+// transmissionRate converts a rate in KB/s as AutoThrottle counts them,
+// 1,024 bytes as qBittorrent and Deluge do, to Transmission's kB/s of
+// 1,000 bytes (its session-get "speed-bytes"), rounded to the nearest.
+func transmissionRate(kbps int64) int64 {
+	return (kbps*1024 + 500) / 1000
 }
 
 // transmissionCall performs one RPC, completing the session-id

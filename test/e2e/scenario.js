@@ -554,7 +554,9 @@ function explainChromeFailure() {
     const q = await qbittorrent.limits();
     check(q.down === 1500 * 1024 && q.up === 300 * 1024, 'qBittorrent really is limited to 1500/300 KB/s', JSON.stringify(q));
     const t = await transmission.limits();
-    check(t.down === 900 && t.up === 180, 'Transmission really is limited to 900/180 KB/s', JSON.stringify(t));
+    // Transmission counts a kB as 1,000 bytes; AutoThrottle, like the
+    // others, as 1,024: 900/180 KB/s is 922/184 of Transmission's.
+    check(t.down === 922 && t.up === 184, 'Transmission really is limited to 900/180 KB/s (922/184 kB/s)', JSON.stringify(t));
     const dl = await deluge.limits();
     check(dl.down === 1200 && dl.up === 240, 'Deluge really is limited to 1200/240 KB/s', JSON.stringify(dl));
     check((await page.content()).includes(MEDIA.itemName), 'the playing title is shown');
