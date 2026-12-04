@@ -174,11 +174,12 @@
     {{template "ratefield" dict "Name" .UpName "Label" "Upload" "Value" .Up "Dir" "up"}}
     {{template "ratefield" dict "Name" .DownName "Label" "Download" "Value" .Down "Dir" "down"}}
   </div>
-  {{if .Note}}<span class="at-ratepair-note">{{.Note}}
-    {{- if .NoteHint}}<span class="at-hint" data-types="{{.NoteHintTypes}}"{{if not .NoteHintOn}} hidden{{end}}>
+  {{if .Note}}<span class="at-ratepair-note">
+    {{- if .NoteHint}}{{leadWords .Note}}{{/* The hint wraps with the last word, never alone. */}}<span class="at-nowrap">{{lastWord .Note}}<span class="at-hint" data-types="{{.NoteHintTypes}}"{{if not .NoteHintOn}} hidden{{end}}>
       <button type="button" class="at-hint-dot" aria-label="{{.NoteHint}}" aria-describedby="{{.NoteHintID}}">?</button>
       <span class="at-hint-anchor"><span class="at-hint-bubble" id="{{.NoteHintID}}" role="tooltip">{{.NoteHint}}</span></span>
-    </span>{{end -}}
+    </span></span>
+    {{- else}}{{.Note}}{{end -}}
   </span>{{end}}
   {{if .Warn}}<span class="at-ratepair-note" data-tone="warn" data-ratewarn{{if not .WarnOn}} hidden{{end}}>{{.Warn}}</span>{{end}}
 </fieldset>{{end}}
@@ -447,10 +448,10 @@
         "DownName" "backup_download_limit" "UpName" "backup_upload_limit"
         "Down" .EditDownloader.BackupDownloadLimit "Up" .EditDownloader.BackupUploadLimit
         "Note" "Rates are KB/s. 0 means unlimited, and the field says so as you type."
-        "NoteHint" "Transmission counts a kB as 1,000 bytes, not 1,024, so it shows a slightly higher number than you set here, such as 922 for 900. The speed is the same as on qBittorrent and Deluge."
+        "NoteHint" "Transmission counts a kB as 1,000 bytes, not 1,024, so it will show a slightly higher number on the client itself than you set here, such as 922 for 900."
         "NoteHintID" "hint-transmission-units" "NoteHintTypes" "transmission"
         "NoteHintOn" (eq .EditDownloader.Type "transmission")
-        "Warn" "Both are 0, so throttling won't slow this client. Set at least one."
+        "Warn" "Both throttled rates are 0 (unlimited), so throttling won't slow this client. Set at least one."
         "WarnOn" (and (eq .EditDownloader.BackupDownloadLimit 0) (eq .EditDownloader.BackupUploadLimit 0))}}
       <label class="at-check-label">
         <input class="at-checkbox" type="checkbox" name="enabled" {{if .EditDownloader.Enabled}}checked{{end}}>

@@ -424,7 +424,7 @@ func TestDownloaderRatesAreChecked(t *testing.T) {
 // nothing. It starts shown for such a downloader, hidden otherwise.
 func TestThrottledRatesWarnWhenBothUnlimited(t *testing.T) {
 	app := newApp(t)
-	warning := "Both are 0, so throttling won&#39;t slow this client."
+	warning := "Both throttled rates are 0 (unlimited), so throttling won&#39;t slow this client."
 	shown := `<span class="at-ratepair-note" data-tone="warn" data-ratewarn>`
 	hidden := `<span class="at-ratepair-note" data-tone="warn" data-ratewarn hidden>`
 

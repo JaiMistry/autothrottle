@@ -18,7 +18,22 @@ func templateFuncs() template.FuncMap {
 		"levelTone":       levelTone,
 		"filterEmptyNote": filterEmptyNote,
 		"mapkey":          mappingKey,
+		"leadWords":       leadWords,
+		"lastWord":        lastWord,
 	}
+}
+
+// leadWords and lastWord split text at its last space, so a hint can be
+// kept on the same line as the word before it.
+func leadWords(s string) string {
+	if i := strings.LastIndex(s, " "); i >= 0 {
+		return s[:i+1]
+	}
+	return ""
+}
+
+func lastWord(s string) string {
+	return s[strings.LastIndex(s, " ")+1:]
 }
 
 // dict builds a map inline, so a template can take named arguments.
