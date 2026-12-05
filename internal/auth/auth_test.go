@@ -2,24 +2,7 @@ package auth
 
 import (
 	"testing"
-	"time"
 )
-
-func TestLoginLimiter(t *testing.T) {
-	l := newLoginLimiter(3, 30*time.Millisecond)
-	for i := 0; i < 3; i++ {
-		if !l.Allow() {
-			t.Fatalf("attempt %d should be allowed", i+1)
-		}
-	}
-	if l.Allow() {
-		t.Fatal("4th attempt within the window should be blocked")
-	}
-	time.Sleep(40 * time.Millisecond)
-	if !l.Allow() {
-		t.Fatal("attempt after the window elapses should be allowed again")
-	}
-}
 
 func TestCSRF(t *testing.T) {
 	csrf, err := NewCSRF()

@@ -44,19 +44,26 @@ type Authenticator struct {
 	envUser  string
 	envPass  string // held in memory only, never persisted
 	store    AccountStore
+	proxies  TrustedProxies
 
 	// mu makes setup happen once.
 	mu sync.Mutex
 }
 
-// Load reads AUTH_DISABLED, AUTH_USERNAME and AUTH_PASSWORD. Only one
-// of the pair set is an error, not a fall-through to setup.
+// Load reads AUTH_DISABLED, AUTH_USERNAME, AUTH_PASSWORD and
+// TRUSTED_PROXIES. Only one of the pair set is an error, not a
+// fall-through to setup, and so is a proxy list that doesn't read.
 func Load(store AccountStore) (*Authenticator, error) {
+	proxies, err := ParseTrustedProxies(os.Getenv("TRUSTED_PROXIES"))
+	if err != nil {
+		return nil, err
+	}
 	a := &Authenticator{
 		disabled: os.Getenv("AUTH_DISABLED") == "true",
 		envUser:  os.Getenv("AUTH_USERNAME"),
 		envPass:  os.Getenv("AUTH_PASSWORD"),
 		store:    store,
+		proxies:  proxies,
 	}
 	if !a.disabled && (a.envUser == "") != (a.envPass == "") {
 		return nil, errors.New("AUTH_USERNAME and AUTH_PASSWORD must be set together: set both, or neither to create an account on first run")
@@ -77,6 +84,9 @@ func (a *Authenticator) Mode() Mode {
 	}
 	return ModeSetup
 }
+
+// TrustedProxies are the reverse proxies whose forwarded addresses count.
+func (a *Authenticator) TrustedProxies() TrustedProxies { return a.proxies }
 
 // Disabled reports whether login is switched off entirely.
 func (a *Authenticator) Disabled() bool { return a.disabled }

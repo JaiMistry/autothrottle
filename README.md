@@ -139,6 +139,7 @@ All are optional.
 | `AUTH_USERNAME` | | Sign-in username from the environment instead of creating an account. Set with `AUTH_PASSWORD`. |
 | `AUTH_PASSWORD` | | Sign-in password from the environment. Set with `AUTH_USERNAME`. |
 | `AUTH_DISABLED` | `false` | Turns off sign-in. Only use this behind a proxy that handles it. |
+| `TRUSTED_PROXIES` | | Your reverse proxy's IP address or range, such as `172.18.0.0/16`. Sign-in attempts are then limited per visitor instead of all sharing the proxy's limit. Separate several with commas. |
 
 ## 🛠️ First-time setup
 
