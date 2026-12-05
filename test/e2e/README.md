@@ -81,7 +81,7 @@ With `KEEP=1`, the stack is on these ports:
 - A background tab closing its stream and catching up when it comes back
 
 **Editing**
-- Which changes need a new connection test: an address, username or password does; a name, rates, or the local or audio playback switch don't
+- Which changes need a new connection test: an address, username or password does, but a name, rates, or the local or audio playback switch doesn't
 
 **Everything else**
 - The log, with each throttle and restore and its cause, clearing it, and new events appearing live
@@ -103,7 +103,7 @@ as Plex / Pinned:
   when the README's minimums do, and `pins_test.go` fails CI until they
   match.
 - **Latest** (`compose.latest.yml`): each server's latest release. It runs
-  nightly beside the pinned round; on demand it's a checkbox.
+  nightly beside the pinned round, and on demand it's a checkbox.
 
 While the latest round fails, one issue labelled `upstream` stays open with
 the releases it tested, and closes itself once a run passes. A run whose
@@ -147,4 +147,4 @@ disk.
 | `run.sh` | Runs everything |
 | `reset.sh` | Rebuilds the stack from nothing, pulling its images with retries |
 | `pins_test.go` | Fails CI when a pin and the main README's supported versions disagree |
-| `fixtures/` | The test video, a 200 KB, ten-minute H.264 file, filed as a film (`movies/`) and as both episodes of a test show (`tv/`), the second being its last; and two 90 KB, 90-second tagged MP3s for the audio exemption: a track in a music library (`music/`) and, on Jellyfin and Emby, an audiobook in a books library (`books/`); Plex keeps audiobooks in a music library, as tracks |
+| `fixtures/` | The test video, a 200 KB, ten-minute H.264 file, filed as a film (`movies/`) and as both episodes of a test show (`tv/`), the second being its last. Also two 90 KB, 90-second tagged MP3s for the audio exemption: a track in a music library (`music/`) and, on Jellyfin and Emby, an audiobook in a books library (`books/`). Plex keeps audiobooks in a music library, as tracks. |
