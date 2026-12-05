@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/JaiMistry/autothrottle/internal/clients"
+	"github.com/JaiMistry/autothrottle/internal/db"
 )
 
 // gatedLimiter holds its first call until released, and records each call
@@ -126,5 +127,58 @@ func TestReleaseCancelsAHangingApply(t *testing.T) {
 	got := gated.snapshot()
 	if len(got) == 0 || got[len(got)-1].download != 0 || got[len(got)-1].upld != 0 {
 		t.Errorf("calls %+v, want the default rates last", got)
+	}
+}
+
+// slowLimiter holds every call to one client until released.
+type slowLimiter struct {
+	fakeLimiter
+	slow    string
+	release chan struct{}
+}
+
+func (l *slowLimiter) SetLimits(ctx context.Context, baseURL, user, pass string, down, up int64) error {
+	if baseURL == l.slow {
+		select {
+		case <-l.release:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	return l.fakeLimiter.SetLimits(ctx, baseURL, user, pass, down, up)
+}
+
+// The throttle period, and so the Dashboard's timer, starts with the
+// first client throttled, not once a slow one has answered.
+func TestThrottlePeriodStartsBeforeASlowClientAnswers(t *testing.T) {
+	s, database, _ := newTestScheduler(t)
+	msID, dlID := addServerAndDownloader(t, database)
+	slowID, err := database.CreateDownloader(db.Downloader{
+		Name: "transmission", Type: "transmission", URL: "http://transmission.invalid",
+		BackupDownloadLimit: 500, BackupUploadLimit: 100, Enabled: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []int64{dlID, slowID} {
+		if _, err := database.CreateMapping(msID, id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	limiter := &slowLimiter{slow: "http://transmission.invalid", release: make(chan struct{})}
+	s.limiterFor = func(string) clients.RateLimiter { return limiter }
+	defer close(limiter.release)
+
+	s.HandleSessionEvent(msID, clients.Session{Key: "a"}, true)
+	waitForCalls(t, &limiter.fakeLimiter, 1)
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		if _, ok := s.ThrottlingSince(); ok {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("no throttle period while one client was throttled and another still answering")
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
 }

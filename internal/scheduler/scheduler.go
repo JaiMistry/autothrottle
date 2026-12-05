@@ -705,6 +705,7 @@ func (s *Scheduler) recordThrottlePeriod() {
 	}
 	if throttling != was {
 		live.Notify(s.notify, live.History)
+		live.Notify(s.notify, live.Dashboard)
 	}
 }
 
@@ -774,6 +775,11 @@ func (s *Scheduler) applyState(ctx context.Context, r resolution) {
 		MediaServerID: sql.NullInt64{Int64: causeServerID, Valid: causeServerID != 0},
 	}); err != nil {
 		slog.Error("scheduler: recording event", "error", err)
+	}
+	// The period, and the Dashboard's timer, start with the first client
+	// throttled, not once the slowest has answered.
+	if throttled {
+		s.recordThrottlePeriod()
 	}
 }
 

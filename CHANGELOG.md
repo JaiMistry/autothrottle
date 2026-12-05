@@ -13,6 +13,7 @@ and AutoThrottle adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A media server that stops answering altogether now shows on the Dashboard as unreachable, holding the throttle from the last playback seen, instead of still reading Playing.
 - A connection test against a slow server no longer ends without a result when it takes close to its full ten seconds.
 - Transmission's limits now match qBittorrent's and Deluge's for the same rate. Transmission counts a kB as 1,000 bytes rather than 1,024, so its limits used to come out about 2% lower. Its own interface now shows the converted figure, such as 1,024 kB/s for 1,000 KB/s, and a hint on the downloader form explains why.
+- The Dashboard's session timer now appears as soon as playback throttles the first download client, instead of only once the slowest one has answered.
 
 ## [1.2.0] - 2026-12-02
 
