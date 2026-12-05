@@ -79,7 +79,7 @@ func newApp(t *testing.T) *testApp {
 
 func newAppWith(t *testing.T, env map[string]string) *testApp {
 	t.Helper()
-	for _, k := range []string{"AUTH_USERNAME", "AUTH_PASSWORD", "AUTH_DISABLED"} {
+	for _, k := range []string{"AUTH_USERNAME", "AUTH_PASSWORD", "AUTH_DISABLED", "TRUSTED_PROXIES"} {
 		t.Setenv(k, env[k])
 	}
 	dbPath := filepath.Join(t.TempDir(), "test.db")

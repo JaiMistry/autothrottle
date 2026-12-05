@@ -2,6 +2,7 @@ package web
 
 import (
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"strings"
 	"testing"
@@ -83,6 +84,30 @@ func TestLoginIsRateLimited(t *testing.T) {
 	// Even the right password waits out the window.
 	rec := app.do("POST", "/login", url.Values{"username": {testUser}, "password": {testPass}})
 	expectStatus(t, rec, http.StatusTooManyRequests)
+}
+
+// Behind a trusted proxy each visitor has their own limit: someone
+// guessing can't lock the owner out, though both arrive from the proxy.
+func TestLoginLimitIsPerVisitorBehindATrustedProxy(t *testing.T) {
+	app := newAppWith(t, map[string]string{"AUTH_USERNAME": testUser, "AUTH_PASSWORD": testPass, "TRUSTED_PROXIES": "172.18.0.0/16"})
+	attempt := func(visitor, password string) int {
+		req := httptest.NewRequest("POST", "/login", strings.NewReader(url.Values{"username": {testUser}, "password": {password}}.Encode()))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		req.RemoteAddr = "172.18.0.2:40000"
+		req.Header.Set("X-Forwarded-For", visitor)
+		rec := httptest.NewRecorder()
+		app.handler.ServeHTTP(rec, req)
+		return rec.Code
+	}
+	for range 8 {
+		attempt("203.0.113.9", "guess")
+	}
+	if code := attempt("203.0.113.9", testPass); code != http.StatusTooManyRequests {
+		t.Fatalf("the guesser: %d, want 429", code)
+	}
+	if code := attempt("192.168.1.20", testPass); code != http.StatusSeeOther {
+		t.Fatalf("the owner, through the same proxy: %d, want 303", code)
+	}
 }
 
 func TestStateChangesNeedTheCSRFToken(t *testing.T) {

@@ -76,6 +76,7 @@ func run(ctx context.Context, logger *slog.Logger, dataDir, addr string, out io.
 		Address:      addr,
 		AuthMode:     authenticator.Mode(),
 		AuthUser:     authenticator.Username(),
+		Proxies:      authenticator.TrustedProxies(),
 		MediaServers: countRows(database.ListMediaServers()),
 		Downloaders:  countRows(database.ListDownloaders()),
 		Mappings:     countRows(database.ListMappings()),

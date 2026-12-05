@@ -73,12 +73,14 @@ func (s *Server) completeSetup(w http.ResponseWriter, r *http.Request) {
 		s.renderSetup(w, r, http.StatusForbidden, retry)
 		return
 	}
-	// Shares the login limiter: this page is open to anyone.
-	if !s.limiter.Allow() {
+	// Shares the login limiter: this page is open to anyone, so every
+	// attempt counts.
+	if !s.limiter.Allow(r) {
 		retry.Error = "Too many attempts. Wait a moment and try again."
 		s.renderSetup(w, r, http.StatusTooManyRequests, retry)
 		return
 	}
+	s.limiter.Failed(r)
 
 	err = s.auth.CompleteSetup(username, r.FormValue("password"))
 	switch {

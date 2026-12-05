@@ -180,3 +180,16 @@ func TestBannerAuthModes(t *testing.T) {
 		t.Error("buildDate prints a missing date, or drops a real one")
 	}
 }
+
+func TestProxiesDesc(t *testing.T) {
+	if got := proxiesDesc(nil); got != "" {
+		t.Errorf("none set: %q, want no row", got)
+	}
+	proxies, err := auth.ParseTrustedProxies("172.18.0.0/16, 192.168.1.5")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := proxiesDesc(proxies), "trusting X-Forwarded-For from 172.18.0.0/16, 192.168.1.5"; got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}
