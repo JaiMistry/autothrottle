@@ -4,6 +4,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestClassifyProbeError(t *testing.T) {
@@ -20,7 +21,7 @@ func TestClassifyProbeError(t *testing.T) {
 		{"unreachable, as Windows says it", probeServer, errors.New("dial tcp 192.168.9.9:32400: connectex: A socket operation was attempted to an unreachable host."), fieldURL, "Nothing answered at that address"},
 		{"no route blames the address", probeServer, errors.New("dial tcp 192.168.1.99:32400: connect: no route to host"), fieldURL, "Nothing answered at that address"},
 		{"timeout blames reachability", probeServer, errors.New("dial tcp: i/o timeout"), fieldURL, "unreachable from " + host},
-		{"timeout quotes the real limit", probeServer, errors.New("context deadline exceeded"), fieldURL, "No reply in 8s"},
+		{"timeout quotes how long the test took", probeServer, errors.New("context deadline exceeded"), fieldURL, "No reply in 10.0s."},
 		{"401 blames the credential", probeServer, errors.New("unexpected status 401 Unauthorized"), fieldCredential, "credential was rejected"},
 		{"403 on a downloader names both fields", probeDownloader, errors.New("403 Forbidden"), fieldCredential, "username or password"},
 		{"tls points at the URL", probeServer, errors.New("x509: certificate signed by unknown authority"), fieldURL, "TLS handshake failed"},
@@ -34,7 +35,7 @@ func TestClassifyProbeError(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			fields, hint := classifyProbeError(c.kind, c.err)
+			fields, hint := classifyProbeError(c.kind, c.err, 10*time.Second)
 			got := ""
 			if len(fields) > 0 {
 				got = fields[0]

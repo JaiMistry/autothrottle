@@ -2,6 +2,7 @@ package web
 
 import (
 	"strings"
+	"time"
 
 	"github.com/JaiMistry/autothrottle/internal/clients"
 )
@@ -35,7 +36,8 @@ const (
 // classifyProbeError turns a backend's error into the field to blame and a
 // plain-language hint, by substrings of what Go's net and http stacks
 // produce. Anything unrecognised gets neither: no advice beats wrong advice.
-func classifyProbeError(kind probeKind, err error) (fields []string, hint string) {
+// elapsed is how long the test took, for a timeout to quote.
+func classifyProbeError(kind probeKind, err error, elapsed time.Duration) (fields []string, hint string) {
 	if err == nil {
 		return nil, ""
 	}
@@ -62,7 +64,12 @@ func classifyProbeError(kind probeKind, err error) (fields []string, hint string
 
 	case strings.Contains(msg, "i/o timeout"), strings.Contains(msg, "context deadline exceeded"),
 		strings.Contains(msg, "timeout awaiting"):
-		return []string{fieldURL}, "No reply in " + clients.RequestTimeout.String() + ". Usually the address is unreachable from " + host + ", not that the " + thing + " is down."
+		// The card's own figure: a test can make more than one request.
+		waited := clients.RequestTimeout
+		if elapsed > 0 {
+			waited = elapsed
+		}
+		return []string{fieldURL}, "No reply in " + testSeconds(waited) + ". Usually the address is unreachable from " + host + ", not that the " + thing + " is down."
 
 	case strings.Contains(msg, "x509"), strings.Contains(msg, "certificate"), strings.Contains(msg, "tls:"):
 		return []string{fieldURL}, "TLS handshake failed. Use http:// on a LAN address, or install the certificate."

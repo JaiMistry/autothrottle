@@ -555,8 +555,9 @@ func (s *Server) probe(w http.ResponseWriter, r *http.Request, kind probeKind, t
 		return
 	}
 	if err != nil {
-		field, hint := classifyProbeError(kind, err)
-		s.writeTestResult(w, testResult{Target: target, Message: clients.Redact(err).Error(), Fields: field, Hint: hint, Elapsed: time.Since(started)})
+		elapsed := time.Since(started)
+		field, hint := classifyProbeError(kind, err, elapsed)
+		s.writeTestResult(w, testResult{Target: target, Message: clients.Redact(err).Error(), Fields: field, Hint: hint, Elapsed: elapsed})
 		return
 	}
 	s.writeTestResult(w, testResult{OK: true, Target: target, Message: okMessage, Elapsed: time.Since(started)})
@@ -883,6 +884,11 @@ type testResultView struct {
 // milliseconds still reads as a test having run. The time shown is real.
 const minTestDuration = 550 * time.Millisecond
 
+// testSeconds is how a connection test's duration reads: 10.0s.
+func testSeconds(d time.Duration) string {
+	return fmt.Sprintf("%.1fs", d.Seconds())
+}
+
 // testResult is one probe's outcome, in the shape the card renders.
 type testResult struct {
 	OK      bool
@@ -909,7 +915,7 @@ func (s *Server) writeTestResult(w http.ResponseWriter, res testResult) {
 		view.Fields = nil
 	}
 	if res.Elapsed > 0 {
-		view.Elapsed = fmt.Sprintf("%.1fs", res.Elapsed.Seconds())
+		view.Elapsed = testSeconds(res.Elapsed)
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	s.renderFragment(w, "configuration", "testresult", view)
