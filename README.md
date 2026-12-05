@@ -38,7 +38,7 @@ AutoThrottle slows your download clients while playback is detected on your medi
 - **Mappings:** Control which media servers throttle which download clients.
 - **Restart/crash-safe:** Rates are reapplied on startup, so nothing stays stuck slow.
 - **Throttle history:** A 7- and 30-day heatmap of when your downloads were held back.
-- **Secure:** All sensitive credentials are securely encrypted and never leaked.
+- **Secure:** Credentials are encrypted with AES-256-GCM and kept out of the logs.
 - **Lightweight:** A single distroless image with a minimal footprint.
 - **Multiple platforms:** Available on [Linux](https://github.com/JaiMistry/autothrottle/releases/latest), [Docker](#docker-compose), [Unraid](https://ca.unraid.net/apps/autothrottle-0xufrs017fz9b0), and as a native [Windows](#windows) service.
 
