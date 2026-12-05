@@ -2,8 +2,6 @@ package clients
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -69,11 +67,11 @@ var (
 // for word, so the failure is logged once.
 const qbittorrentNotRetried = ", so it won't be tried again until it's changed in Configuration or a connection test passes"
 
-// qbittorrentSessionKey names a client and account. The password is
-// hashed, so a changed one is a new key without being kept in the clear.
+// qbittorrentSessionKey names a client and account, password included, so
+// a changed password is a new key. It lives in memory only, beside the
+// key that decrypts every stored password anyway.
 func qbittorrentSessionKey(baseURL, username, password string) string {
-	sum := sha256.Sum256([]byte(password))
-	return baseURL + "\x00" + username + "\x00" + hex.EncodeToString(sum[:])
+	return baseURL + "\x00" + username + "\x00" + password
 }
 
 // qbittorrentRemember records a sign-in's outcome for its key. Anything
