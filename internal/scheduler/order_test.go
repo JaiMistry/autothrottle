@@ -8,6 +8,7 @@ import (
 
 	"github.com/JaiMistry/autothrottle/internal/clients"
 	"github.com/JaiMistry/autothrottle/internal/db"
+	"github.com/JaiMistry/autothrottle/internal/live"
 )
 
 // gatedLimiter holds its first call until released, and records each call
@@ -168,12 +169,17 @@ func TestThrottlePeriodStartsBeforeASlowClientAnswers(t *testing.T) {
 	limiter := &slowLimiter{slow: "http://transmission.invalid", release: make(chan struct{})}
 	s.limiterFor = func(string) clients.RateLimiter { return limiter }
 	defer close(limiter.release)
+	heard := &inOrder{}
+	s.SetNotifier(heard)
 
 	s.HandleSessionEvent(msID, clients.Session{Key: "a"}, true)
 	waitForCalls(t, &limiter.fakeLimiter, 1)
 	deadline := time.Now().Add(5 * time.Second)
 	for {
 		if _, ok := s.ThrottlingSince(); ok {
+			// And the open page hears of it then: the slow client is still
+			// held, so this can't be the notice that ends the resolve.
+			eventually(t, "the Dashboard to hear the timer start", heard.dashboardAfterHistory)
 			return
 		}
 		if time.Now().After(deadline) {
@@ -181,4 +187,33 @@ func TestThrottlePeriodStartsBeforeASlowClientAnswers(t *testing.T) {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
+}
+
+// inOrder records the topics announced, in order.
+type inOrder struct {
+	mu     sync.Mutex
+	topics []live.Topic
+}
+
+func (n *inOrder) Notify(t live.Topic) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	n.topics = append(n.topics, t)
+}
+
+// dashboardAfterHistory reports a Dashboard notice after a History one,
+// which a throttle period opening sends.
+func (n *inOrder) dashboardAfterHistory() bool {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	opened := false
+	for _, t := range n.topics {
+		switch {
+		case t == live.History:
+			opened = true
+		case t == live.Dashboard && opened:
+			return true
+		}
+	}
+	return false
 }
