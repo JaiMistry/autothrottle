@@ -7,6 +7,10 @@ and AutoThrottle adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- Sign-in attempts are now limited per visitor's address instead of across everyone, so someone guessing can't lock you out, and only failed attempts count. Behind a reverse proxy, set the new `TRUSTED_PROXIES` to your proxy's address or range so each visitor gets their own limit.
+
 ### Fixed
 
 - A download client's rate fields now refuse a negative or non-numeric value instead of saving it as unlimited, and the form warns while both throttled rates are 0, since throttling then slows nothing.

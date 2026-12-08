@@ -10,6 +10,7 @@ services:
       # - AUTH_USERNAME=
       # - AUTH_PASSWORD=
       - AUTH_DISABLED=false # Optional. Set to true to turn sign-in off
+      # - TRUSTED_PROXIES= # Optional. Your reverse proxy's IP or range, such as 172.18.0.0/16
     volumes:
       - ./data:/data
     ports:
