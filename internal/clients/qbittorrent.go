@@ -2,6 +2,7 @@ package clients
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -9,6 +10,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 )
 
 // TestQBittorrent checks that baseURL is a reachable qBittorrent WebUI,
@@ -34,8 +36,76 @@ func TestQBittorrent(ctx context.Context, baseURL, username, password string) er
 		return nil
 	}
 
-	_, err := qbittorrentLogin(ctx, baseURL, username, password)
+	// Always a fresh sign-in, and what it learns stands for applies too: a
+	// pass lets a rejected password be tried again.
+	client, err := qbittorrentLogin(ctx, baseURL, username, password)
+	qbittorrentRemember(qbittorrentSessionKey(baseURL, username, password), client, err)
 	return err
+}
+
+// qBittorrent bans an address after 5 failed sign-ins, for an hour by
+// default, and keeps it banned after the password is fixed. So applies
+// reuse one signed-in session per client and account, and a password it
+// has rejected isn't sent again until it changes or a connection test
+// passes with it.
+var qbittorrentSessions = struct {
+	sync.Mutex
+	m map[string]*qbittorrentSession
+}{m: map[string]*qbittorrentSession{}}
+
+type qbittorrentSession struct {
+	client   *http.Client // signed in, or nil
+	rejected bool
+}
+
+var (
+	errQBittorrentLoginRejected = errors.New("login rejected: username or password is incorrect")
+	errQBittorrentSignedOut     = errors.New("not signed in")
+)
+
+// qbittorrentNotRetried is said of a rejected password on every apply, word
+// for word, so the failure is logged once.
+const qbittorrentNotRetried = ", so it won't be tried again until it's changed in Configuration or a connection test passes"
+
+// qbittorrentSessionKey names a client and account, password included, so
+// a changed password is a new key. It lives in memory only, beside the
+// key that decrypts every stored password anyway.
+func qbittorrentSessionKey(baseURL, username, password string) string {
+	return baseURL + "\x00" + username + "\x00" + password
+}
+
+// qbittorrentRemember records a sign-in's outcome for its key. Anything
+// other than a pass or a rejection (unreachable, banned) changes nothing.
+func qbittorrentRemember(key string, client *http.Client, err error) {
+	qbittorrentSessions.Lock()
+	defer qbittorrentSessions.Unlock()
+	switch {
+	case err == nil:
+		qbittorrentSessions.m[key] = &qbittorrentSession{client: client}
+	case errors.Is(err, errQBittorrentLoginRejected):
+		qbittorrentSessions.m[key] = &qbittorrentSession{rejected: true}
+	}
+}
+
+// qbittorrentSignedIn returns a signed-in client for applies: the kept
+// session, unless fresh asks for a new one.
+func qbittorrentSignedIn(ctx context.Context, baseURL, username, password string, fresh bool) (*http.Client, error) {
+	key := qbittorrentSessionKey(baseURL, username, password)
+	qbittorrentSessions.Lock()
+	kept := qbittorrentSessions.m[key]
+	qbittorrentSessions.Unlock()
+	if kept != nil && kept.rejected {
+		return nil, fmt.Errorf("%w%s", errQBittorrentLoginRejected, qbittorrentNotRetried)
+	}
+	if kept != nil && kept.client != nil && !fresh {
+		return kept.client, nil
+	}
+	client, err := qbittorrentLogin(ctx, baseURL, username, password)
+	qbittorrentRemember(key, client, err)
+	if errors.Is(err, errQBittorrentLoginRejected) {
+		return nil, fmt.Errorf("%w%s", err, qbittorrentNotRetried)
+	}
+	return client, err
 }
 
 // SetQBittorrentLimits sets qBittorrent's global speed limits: global,
@@ -44,11 +114,26 @@ func TestQBittorrent(ctx context.Context, baseURL, username, password string) er
 func SetQBittorrentLimits(ctx context.Context, baseURL, username, password string, downloadLimitKBps, uploadLimitKBps int64) error {
 	baseURL = strings.TrimRight(baseURL, "/")
 
-	client, err := qbittorrentClient(ctx, baseURL, username, password)
+	// Without credentials (auth bypassed for local clients), no sign-in.
+	if username == "" && password == "" {
+		return qbittorrentSetLimits(ctx, newHTTPClient(RequestTimeout), baseURL, downloadLimitKBps, uploadLimitKBps)
+	}
+	client, err := qbittorrentSignedIn(ctx, baseURL, username, password, false)
 	if err != nil {
 		return err
 	}
+	err = qbittorrentSetLimits(ctx, client, baseURL, downloadLimitKBps, uploadLimitKBps)
+	if errors.Is(err, errQBittorrentSignedOut) {
+		// The session expired, or qBittorrent restarted: sign in again, once.
+		if client, err = qbittorrentSignedIn(ctx, baseURL, username, password, true); err != nil {
+			return err
+		}
+		err = qbittorrentSetLimits(ctx, client, baseURL, downloadLimitKBps, uploadLimitKBps)
+	}
+	return err
+}
 
+func qbittorrentSetLimits(ctx context.Context, client *http.Client, baseURL string, downloadLimitKBps, uploadLimitKBps int64) error {
 	if err := qbittorrentSetLimit(ctx, client, baseURL, "/api/v2/transfer/setDownloadLimit", downloadLimitKBps); err != nil {
 		return fmt.Errorf("setting download limit: %w", err)
 	}
@@ -56,15 +141,6 @@ func SetQBittorrentLimits(ctx context.Context, baseURL, username, password strin
 		return fmt.Errorf("setting upload limit: %w", err)
 	}
 	return nil
-}
-
-// qbittorrentClient returns a client for the WebUI API, logged in when
-// credentials are set.
-func qbittorrentClient(ctx context.Context, baseURL, username, password string) (*http.Client, error) {
-	if username == "" && password == "" {
-		return newHTTPClient(RequestTimeout), nil
-	}
-	return qbittorrentLogin(ctx, baseURL, username, password)
 }
 
 // qbittorrentLogin returns a client carrying the session cookie.
@@ -108,7 +184,7 @@ func qbittorrentLogin(ctx context.Context, baseURL, username, password string) (
 	case "Ok.", "":
 		return client, nil
 	default:
-		return nil, fmt.Errorf("login rejected: username or password is incorrect")
+		return nil, errQBittorrentLoginRejected
 	}
 }
 
@@ -128,8 +204,12 @@ func qbittorrentSetLimit(ctx context.Context, client *http.Client, baseURL, path
 	}
 	defer func() { _ = resp.Body.Close() }()
 
-	if resp.StatusCode != http.StatusOK {
+	switch resp.StatusCode {
+	case http.StatusOK:
+		return nil
+	case http.StatusForbidden, http.StatusUnauthorized:
+		return fmt.Errorf("%w (status %d)", errQBittorrentSignedOut, resp.StatusCode)
+	default:
 		return fmt.Errorf("server responded with unexpected status %d", resp.StatusCode)
 	}
-	return nil
 }
