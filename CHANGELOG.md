@@ -9,8 +9,6 @@ and AutoThrottle adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [1.2.1] - 2026-12-15
 
-Fixes 6 known vulnerabilities found in v1.2.0 by the weekly scan.
-
 ### Fixed
 
 - A download client's rate fields now refuse a negative or non-numeric value instead of saving it as unlimited, and the form warns while both throttled rates are 0, since throttling then slows nothing.
@@ -21,12 +19,12 @@ Fixes 6 known vulnerabilities found in v1.2.0 by the weekly scan.
 
 ### Security
 
-- [GO-2026-7037] is fixed.
-- [GO-2026-7038] is fixed.
-- [GO-2026-7039] is fixed.
-- [GO-2026-7049] is fixed.
-- [GO-2026-7051] is fixed.
-- [GO-2026-7052] is fixed.
+- [GO-2026-7037]: excessive allocations in media type parsing in net/http, net/http/httputil, and mime/multipart. Closed by updating Go to 1.27.5 ([#36]).
+- [GO-2026-7038]: excessive memory consumption from unused JSON errors in decoding in encoding/json. Closed by updating Go to 1.27.5 ([#36]).
+- [GO-2026-7039]: small field names can pin large Content-Disposition headers in memory in mime/multipart. Closed by updating Go to 1.27.5 ([#36]).
+- [GO-2026-7049]: HTTPS proxy HTTP/2 connection pooled under target authority in net/http. Closed by updating Go to 1.27.5 ([#36]).
+- [GO-2026-7051]: excessive CPU consumption in IDNA processing in net/http. Closed by updating Go to 1.27.5 ([#36]).
+- [GO-2026-7052]: excessive CPU usage in ReverseProxy when forwarding many trailers in net/http/httputil. Closed by updating Go to 1.27.5 ([#36]).
 
 ## [1.2.0] - 2026-12-02
 
@@ -48,15 +46,9 @@ Fixes 6 known vulnerabilities found in v1.2.0 by the weekly scan.
 
 ## [1.1.3] - 2026-11-16
 
-Fixes a known vulnerability found in v1.1.2 by the weekly scan.
-
-### Changed
-
-- Update Go to 1.27.4 by [@JaiMistry](https://github.com/JaiMistry) ([e47ea62])
-
 ### Security
 
-- [GO-2026-6859] is fixed.
+- [GO-2026-6859]: HTTP/1 server crash due to MaxBytesReader header race in net/http. Closed by updating Go to 1.27.4 ([e47ea62]).
 
 ## [1.1.2] - 2026-11-03
 
@@ -123,3 +115,4 @@ Initial release.
 [GO-2026-7049]: https://pkg.go.dev/vuln/GO-2026-7049
 [GO-2026-7051]: https://pkg.go.dev/vuln/GO-2026-7051
 [GO-2026-7052]: https://pkg.go.dev/vuln/GO-2026-7052
+[#36]: https://github.com/JaiMistry/autothrottle/pull/36
