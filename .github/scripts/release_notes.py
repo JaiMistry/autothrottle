@@ -27,8 +27,8 @@ is written under its type like anything else. A release that only
 updates dependencies lists them under Changed, with who updated each and
 in which pull request (or commit). A security release from the weekly
 scan lists what it closes under Security, one line each: the ID, linked
-to its advisory, then the advisory's own summary and the update that
-closed it, found by matching the advisory's fixed version against what
+to its advisory, then the advisory's own summary and, after an arrow, the update
+that closed it, found by matching the advisory's fixed version against what
 changed since the last release. An update named there isn't listed
 again under Changed.
 A section with nothing in it is left out.
@@ -244,9 +244,9 @@ def advisories(ids, prev, refs, fetch=fetch_advisory):
         if update:
             name, _, new, sha, _, subject = update
             named.add((name, new))
-            line += f". Closed by updating {name} to {new} {reference(sha, subject, refs)}."
+            line += f" → closed by updating {name} to {new} {reference(sha, subject, refs)}."
         else:
-            line += ". Closed in this release."
+            line += " → closed in this release."
         lines.append(line)
     return lines, named
 
