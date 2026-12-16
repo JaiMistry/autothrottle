@@ -244,7 +244,7 @@ def advisories(ids, prev, refs, fetch=fetch_advisory):
         if update:
             name, _, new, sha, _, subject = update
             named.add((name, new))
-            line += f" → closed by updating {name} to {new} {reference(sha, subject, refs)}."
+            line += f" → closed by updating {name} to {new}. {reference(sha, subject, refs)}"
         else:
             line += " → closed in this release."
         lines.append(line)

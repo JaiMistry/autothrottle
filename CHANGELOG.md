@@ -19,12 +19,12 @@ and AutoThrottle adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
-- [GO-2026-7037]: excessive allocations in media type parsing in net/http, net/http/httputil, and mime/multipart → closed by updating Go to 1.27.5 ([#36]).
-- [GO-2026-7038]: excessive memory consumption from unused JSON errors in decoding in encoding/json → closed by updating Go to 1.27.5 ([#36]).
-- [GO-2026-7039]: small field names can pin large Content-Disposition headers in memory in mime/multipart → closed by updating Go to 1.27.5 ([#36]).
-- [GO-2026-7049]: HTTPS proxy HTTP/2 connection pooled under target authority in net/http → closed by updating Go to 1.27.5 ([#36]).
-- [GO-2026-7051]: excessive CPU consumption in IDNA processing in net/http → closed by updating Go to 1.27.5 ([#36]).
-- [GO-2026-7052]: excessive CPU usage in ReverseProxy when forwarding many trailers in net/http/httputil → closed by updating Go to 1.27.5 ([#36]).
+- [GO-2026-7037]: excessive allocations in media type parsing in net/http, net/http/httputil, and mime/multipart → closed by updating Go to 1.27.5. ([#36])
+- [GO-2026-7038]: excessive memory consumption from unused JSON errors in decoding in encoding/json → closed by updating Go to 1.27.5. ([#36])
+- [GO-2026-7039]: small field names can pin large Content-Disposition headers in memory in mime/multipart → closed by updating Go to 1.27.5. ([#36])
+- [GO-2026-7049]: HTTPS proxy HTTP/2 connection pooled under target authority in net/http → closed by updating Go to 1.27.5. ([#36])
+- [GO-2026-7051]: excessive CPU consumption in IDNA processing in net/http → closed by updating Go to 1.27.5. ([#36])
+- [GO-2026-7052]: excessive CPU usage in ReverseProxy when forwarding many trailers in net/http/httputil → closed by updating Go to 1.27.5. ([#36])
 
 ## [1.2.0] - 2026-12-02
 
@@ -48,7 +48,7 @@ and AutoThrottle adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
-- [GO-2026-6859]: HTTP/1 server crash due to MaxBytesReader header race in net/http → closed by updating Go to 1.27.4 ([e47ea62]).
+- [GO-2026-6859]: HTTP/1 server crash due to MaxBytesReader header race in net/http → closed by updating Go to 1.27.4. ([e47ea62])
 
 ## [1.1.2] - 2026-11-03
 

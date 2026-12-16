@@ -92,7 +92,7 @@ class Section(unittest.TestCase):
         import os
         import tempfile
         text = ("# Changelog\n\n## [Unreleased]\n\n## [1.1.3] - 2026-11-16\n\n### Security\n\n"
-                "- [GO-2026-6859]: a crash in net/http → closed by updating Go to 1.27.4 ([e47ea62]).\n\n"
+                "- [GO-2026-6859]: a crash in net/http → closed by updating Go to 1.27.4. ([e47ea62])\n\n"
                 "## [1.1.2] - 2026-11-03\n\n- old\n\n"
                 "[1.1.3]: https://github.com/x/y/compare/v1.1.2...v1.1.3\n"
                 "[e47ea62]: https://github.com/x/y/commit/e47ea62\n"
