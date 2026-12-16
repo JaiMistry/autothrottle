@@ -438,3 +438,18 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: gh workflow run scan.yml --ref main
+
+  # GitHub sends the failure hook nothing for a run its own token started,
+  # as the Scan starts a security release, so this reports the failure itself.
+  report-failure:
+    needs: [plan, windows, publish, docker-hub-description, scan]
+    if: failure() && github.event_name == 'workflow_dispatch' && github.triggering_actor == 'github-actions[bot]'
+    uses: ./.github/workflows/failure-hook.yml
+    with:
+      run_url: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+      run_id: ${{ github.run_id }}
+      workflow: ${{ github.workflow }}
+      event: ${{ github.event_name }}
+      branch: ${{ github.ref_name }}
+      sha: ${{ github.sha }}
+    secrets: inherit

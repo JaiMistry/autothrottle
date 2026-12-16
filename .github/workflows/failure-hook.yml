@@ -4,10 +4,22 @@ name: Failure hook
 # run, a run one of those started, or a check on one of Renovate's pull
 # requests. A person's own pushes and pull requests are left to them.
 # Setting the repository variable AUTOFIX to "off" pauses it.
+#
+# GitHub sends no workflow_run event for a run its own token started, as
+# the Scan starts a security release and a release starts its scan. Those
+# two report their own failure by calling this (workflow_call).
 on:
   workflow_run:
     workflows: [CI, E2E, Release, Scan, Windows]
     types: [completed]
+  workflow_call:
+    inputs:
+      run_url: {type: string, required: true}
+      run_id: {type: string, required: true}
+      workflow: {type: string, required: true}
+      event: {type: string, required: true}
+      branch: {type: string, required: true}
+      sha: {type: string, required: true}
   # Sends the given text instead of a failed run, to check the hand-off.
   workflow_dispatch:
     inputs:
@@ -20,14 +32,16 @@ permissions: {}
 
 jobs:
   hand-off:
+    # Called, github is the caller's context, so a call is told apart by
+    # its run_id, and the check of the hand-off by its text.
     if: >-
       vars.AUTOFIX != 'off' && (
-        github.event_name == 'workflow_dispatch' || (
+        inputs.run_id != '' ||
+        (github.event_name == 'workflow_dispatch' && inputs.text != '') || (
+          github.event_name == 'workflow_run' &&
           github.event.workflow_run.conclusion == 'failure' &&
           github.event.workflow_run.head_repository.full_name == github.repository && (
             github.event.workflow_run.event == 'schedule' ||
-            (github.event.workflow_run.event == 'workflow_dispatch' &&
-              github.event.workflow_run.triggering_actor.login == 'github-actions[bot]') ||
             (github.event.workflow_run.event == 'pull_request' &&
               startsWith(github.event.workflow_run.head_branch, 'renovate/'))
           )
@@ -41,12 +55,12 @@ jobs:
           URL: ${{ secrets.AUTOFIX_URL }}
           TOKEN: ${{ secrets.AUTOFIX_TOKEN }}
           TEXT: ${{ inputs.text }}
-          RUN_URL: ${{ github.event.workflow_run.html_url }}
-          RUN_ID: ${{ github.event.workflow_run.id }}
-          WORKFLOW: ${{ github.event.workflow_run.name }}
-          EVENT: ${{ github.event.workflow_run.event }}
-          BRANCH: ${{ github.event.workflow_run.head_branch }}
-          SHA: ${{ github.event.workflow_run.head_sha }}
+          RUN_URL: ${{ inputs.run_url || github.event.workflow_run.html_url }}
+          RUN_ID: ${{ inputs.run_id || github.event.workflow_run.id }}
+          WORKFLOW: ${{ inputs.workflow || github.event.workflow_run.name }}
+          EVENT: ${{ inputs.event || github.event.workflow_run.event }}
+          BRANCH: ${{ inputs.branch || github.event.workflow_run.head_branch }}
+          SHA: ${{ inputs.sha || github.event.workflow_run.head_sha }}
         run: |
           if [ -z "$TEXT" ]; then
             TEXT=$(printf 'Failed run: %s\nWorkflow: %s (run %s, %s)\nBranch: %s\nCommit: %s' \

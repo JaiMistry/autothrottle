@@ -230,3 +230,18 @@ jobs:
           else
             gh issue create --title "$title" --label security --body-file body.md
           fi
+
+  # GitHub sends the failure hook nothing for a run its own token started,
+  # as a release starts this scan, so this reports the failure itself.
+  report-failure:
+    needs: [scan]
+    if: failure() && github.event_name == 'workflow_dispatch' && github.triggering_actor == 'github-actions[bot]'
+    uses: ./.github/workflows/failure-hook.yml
+    with:
+      run_url: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+      run_id: ${{ github.run_id }}
+      workflow: ${{ github.workflow }}
+      event: ${{ github.event_name }}
+      branch: ${{ github.ref_name }}
+      sha: ${{ github.sha }}
+    secrets: inherit
