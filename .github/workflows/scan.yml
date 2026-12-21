@@ -166,14 +166,9 @@ jobs:
             exit 0
           fi
 
-          # The IDs each scan found: govulncheck's GO-… and the Vulnerability
-          # column of Trivy's table.
-          ids() {
-            {
-              grep -oE '^Vulnerability #[0-9]+: GO-[0-9]+-[0-9]+' "$1" 2>/dev/null | awk '{print $3}'
-              awk -F'│' '{gsub(/ /, "", $3); if ($3 ~ /^(CVE|GHSA|GO)-/) print $3}' "$2" 2>/dev/null
-            } | sort -u
-          }
+          # The IDs each scan found. The release compares the same way to
+          # write its Security notes.
+          ids() { .github/scripts/vulnerability_ids.sh "$1" "$2"; }
 
           case "$MAIN" in
             unchanged)
@@ -188,11 +183,10 @@ jobs:
               # nothing under Unreleased needs more (release_notes.py level).
               # Otherwise it waits for a release started by hand.
               need=$(python3 .github/scripts/release_notes.py level)
-              ids=$(paste -sd' ' - <<< "$fixed")
               if [ -n "$fixed" ] && [ "$need" != patch ]; then
-                next="Main fixes $(paste -sd, - <<< "$fixed" | sed 's/,/, /g'), but what's written under Unreleased needs a $need release, so no release was started. Start one by hand with bump set to $need and security set to: $ids. Release: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/workflows/release.yml. This issue closes itself once a scan of that release is clean."
+                next="Main fixes $(paste -sd, - <<< "$fixed" | sed 's/,/, /g'), but what's written under Unreleased needs a $need release, so no release was started. Start one by hand with bump set to $need: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/workflows/release.yml. It finds what it fixes by itself, and this issue closes itself once a scan of that release is clean."
               elif [ -n "$fixed" ]; then
-                gh workflow run release.yml --ref main -f bump=patch -f security="$ids"
+                gh workflow run release.yml --ref main -f bump=patch
                 next="Main fixes $(paste -sd, - <<< "$fixed" | sed 's/,/, /g'), so a patch release has been started: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/workflows/release.yml. The new release is scanned as soon as it is out, and this issue closes itself if that scan is clean."
               else
                 next="Main has changed since $TAG, but a scan of it finds the same vulnerabilities, so there is no fix to release yet. Once one is in (Renovate's, or one made by hand), the next scan releases it."

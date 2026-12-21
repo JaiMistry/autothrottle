@@ -3,7 +3,8 @@
 
     release_notes.py changelog PREV TAG DATE [SUMMARY [SECURITY]]
         moves CHANGELOG.md's Unreleased entries under TAG, released on DATE;
-        SECURITY lists the IDs of the vulnerabilities it fixes
+        SECURITY lists the IDs of the vulnerabilities it closes, which the
+        release finds by scanning PREV's image and its own
     release_notes.py section TAG
         prints TAG's entry, as the release's notes
     release_notes.py shipped PREV
@@ -25,8 +26,8 @@ Added, Fix under Fixed, the rest under Changed.
 Dependencies are not a type of change: an update that matters to users
 is written under its type like anything else. A release that only
 updates dependencies lists them under Changed, with who updated each and
-in which pull request (or commit). A security release from the weekly
-scan lists what it closes under Security, one line each: the ID, linked
+in which pull request (or commit). Every release lists the vulnerabilities
+it closes under Security, one line each: the ID, linked
 to its advisory, then the advisory's own summary and, after an arrow, the update
 that closed it, found by matching the advisory's fixed version against what
 changed since the last release. An update named there isn't listed
