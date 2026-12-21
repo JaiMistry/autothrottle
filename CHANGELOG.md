@@ -7,6 +7,10 @@ and AutoThrottle adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- Sign-in attempts are now limited per visitor's address instead of across everyone, so someone guessing can't lock you out, and only failed attempts count. Behind a reverse proxy, set the new `TRUSTED_PROXIES` to your proxy's address or range so each visitor gets their own limit.
+
 ## [1.2.1] - 2026-12-15
 
 ### Fixed
