@@ -135,7 +135,7 @@ jobs:
           # clients', each by name.
           pulled=$(grep -hv '| not pulled |' versions-*.md 2>/dev/null | sort -u | sort -t$'\t' -k1,1 -k2,2f |
             awk -F'\t' '
-              function table(title, columns) { printf "%s*%s*\n\n| %s |\n|%s\n", (NR > 1 ? "\n" : ""), title, columns, (columns ~ /Result/ ? "---|---|---|---|---|" : "---|---|---|---|") }
+              function table(title, columns) { printf "%s%s\n\n| %s |\n|%s\n", (NR > 1 ? "\n" : ""), title, columns, (columns ~ /Result/ ? "---|---|---|---|---|" : "---|---|---|---|") }
               $1 != group { group = $1; if (group == 1) table("Media servers", "Application | Result | Version | Image | Digest"); else table("Download clients", "Application | Version | Image | Digest") }
               { print $2 }')
           [ -n "$pulled" ] || pulled="Not recorded."
