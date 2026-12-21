@@ -229,7 +229,7 @@ jobs:
         if: steps.version.outputs.release == 'true' && steps.version.outputs.prev != '' && steps.build.outcome == 'success'
         continue-on-error: true
         env:
-          PREV: v1.2.0 # TEMPORARY: compare with a release that had findings
+          PREV: ${{ steps.version.outputs.prev }}
         run: |
           # Docker's tags have no v: v1.2.1 is jaimistry/autothrottle:1.2.1.
           previous="jaimistry/autothrottle:${PREV#v}"
@@ -273,7 +273,7 @@ jobs:
         id: closed
         if: steps.version.outputs.release == 'true' && steps.version.outputs.prev != ''
         env:
-          PREV: v1.2.0 # TEMPORARY: compare with a release that had findings
+          PREV: ${{ steps.version.outputs.prev }}
           BUILD: ${{ steps.build.outcome }}
           GOVULNCHECK: ${{ steps.govulncheck.outcome }}
           TRIVY_PREVIOUS: ${{ steps.trivy-previous.outcome }}
