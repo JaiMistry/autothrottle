@@ -7,6 +7,8 @@ and AutoThrottle adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.2.2] - 2026-12-21
+
 ### Fixed
 
 - qBittorrent no longer bans AutoThrottle's address after its password changes. AutoThrottle now keeps one signed-in session instead of signing in for every change, and a password qBittorrent rejects isn't sent again until it's updated in Configuration or a connection test passes.
@@ -104,7 +106,8 @@ and AutoThrottle adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 Initial release.
 
-[Unreleased]: https://github.com/JaiMistry/autothrottle/compare/v1.2.1...HEAD
+[Unreleased]: https://github.com/JaiMistry/autothrottle/compare/v1.2.2...HEAD
+[1.2.2]: https://github.com/JaiMistry/autothrottle/compare/v1.2.1...v1.2.2
 [1.2.1]: https://github.com/JaiMistry/autothrottle/compare/v1.2.0...v1.2.1
 [1.2.0]: https://github.com/JaiMistry/autothrottle/compare/v1.1.3...v1.2.0
 [1.1.3]: https://github.com/JaiMistry/autothrottle/compare/v1.1.2...v1.1.3
