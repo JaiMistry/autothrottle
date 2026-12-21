@@ -97,8 +97,29 @@ jobs:
               if [ "$image" = "$media" ] && [ -s test/e2e/.state/media-version ]; then
                 version=$(cat test/e2e/.state/media-version)
               fi
-              digest=$(docker image inspect --format '{{index .RepoDigests 0}}' "$image" 2>/dev/null | sed 's/.*@sha256:\(.\{12\}\).*/\1/' || true)
-              echo "- \`$image\`: ${version:-unknown version} (${digest:-not pulled})"
+              # The linux/amd64 image the runner ran, picked from the
+              # multi-platform index it was pulled by (an image published
+              # for one platform is its own digest), linked to its page on
+              # Docker Hub. linuxserver's GHCR images have no page by digest,
+              # but their Docker Hub copies carry the same digests.
+              ref=$(docker image inspect --format '{{index .RepoDigests 0}}' "$image" 2>/dev/null || true)
+              if [ -n "$ref" ]; then
+                digest=$(docker buildx imagetools inspect --raw "$ref" | python3 -c '
+          import json, sys
+          index = json.load(sys.stdin)
+          for entry in index.get("manifests", []):
+              platform = entry.get("platform", {})
+              if platform.get("os") == "linux" and platform.get("architecture") == "amd64":
+                  print(entry["digest"])
+                  break
+          else:
+              print(sys.argv[1].split("@", 1)[1])
+          ' "$ref")
+                repo=${image%:*}; repo=${repo#ghcr.io/}; hex=${digest#sha256:}
+                echo "- \`$image\`: ${version:-unknown version} ([${hex:0:12}](https://hub.docker.com/layers/$repo/${image##*:}/images/sha256-$hex))"
+              else
+                echo "- \`$image\`: ${version:-unknown version} (not pulled)"
+              fi
             done
           } > "versions-$MEDIA.md"
           cat "versions-$MEDIA.md" >> "$GITHUB_STEP_SUMMARY"
