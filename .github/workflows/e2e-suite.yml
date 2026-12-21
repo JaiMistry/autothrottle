@@ -80,7 +80,9 @@ jobs:
           PLEX_E2E_CLIENT_ID: ${{ secrets.PLEX_E2E_CLIENT_ID }}
 
       # Which releases "latest" meant tonight, for the summary and for the
-      # issue a failure opens.
+      # issue a failure opens. Each row is "<group>\t<table row>": group 1
+      # the media server, 2 a download client, so the report can merge every
+      # job's rows into one table per group.
       - name: Record the versions
         if: always() && inputs.latest
         env:
@@ -91,6 +93,12 @@ jobs:
             for image in "$media" \
                 ghcr.io/linuxserver/qbittorrent:latest ghcr.io/linuxserver/transmission:latest \
                 ghcr.io/linuxserver/deluge:latest; do
+              case "$image" in
+                "$media") group=1 app=${MEDIA^} ;;
+                *qbittorrent*) group=2 app=qBittorrent ;;
+                *transmission*) group=2 app=Transmission ;;
+                *deluge*) group=2 app=Deluge ;;
+              esac
               version=$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.version"}}' "$image" 2>/dev/null || true)
               # The media server's own answer during setup: Emby's image
               # carries no version label.
@@ -116,13 +124,17 @@ jobs:
               print(sys.argv[1].split("@", 1)[1])
           ' "$ref")
                 repo=${image%:*}; repo=${repo#ghcr.io/}; hex=${digest#sha256:}
-                echo "- \`$image\`: ${version:-unknown version} ([${hex:0:12}](https://hub.docker.com/layers/$repo/${image##*:}/images/sha256-$hex))"
+                digest="[${hex:0:12}](https://hub.docker.com/layers/$repo/${image##*:}/images/sha256-$hex)"
               else
-                echo "- \`$image\`: ${version:-unknown version} (not pulled)"
+                digest="not pulled"
               fi
+              printf "%s\t| %s | %s | \`%s\` | %s |\n" "$group" "$app" "${version:-unknown}" "$image" "$digest"
             done
           } > "versions-$MEDIA.md"
-          cat "versions-$MEDIA.md" >> "$GITHUB_STEP_SUMMARY"
+          sort -t$'\t' -k1,1 -k2,2f "versions-$MEDIA.md" | awk -F'\t' '
+            function table(title) { printf "%s*%s*\n\n| Application | Version | Image | Digest |\n|---|---|---|---|\n", (NR > 1 ? "\n" : ""), title }
+            $1 != group { group = $1; table(group == 1 ? "Media servers" : "Download clients") }
+            { print $2 }' >> "$GITHUB_STEP_SUMMARY"
 
       - name: Keep the versions
         if: always() && inputs.latest

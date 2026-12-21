@@ -111,7 +111,7 @@ jobs:
               *) other=$((other + 1)); continue ;;
             esac
             media=$(tr '[:upper:]' '[:lower:]' <<< "${name% / Latest}")
-            if grep -qv '(not pulled)' "versions-$media.md" 2>/dev/null; then
+            if grep -qv '| not pulled |' "versions-$media.md" 2>/dev/null; then
               tested="$tested- $name"$'\n'
             else
               untested="$untested- $name"$'\n'
@@ -131,8 +131,14 @@ jobs:
             echo "::notice::The latest round failed before any test ran (no images pulled): not an upstream change, so no issue."
             exit 0
           fi
-          pulled=$(grep -hv '(not pulled)' versions-*.md 2>/dev/null | sort -u)
-          [ -n "$pulled" ] || pulled="- not recorded"
+          # Every job's rows, the media servers' table and then the download
+          # clients', each by name.
+          pulled=$(grep -hv '| not pulled |' versions-*.md 2>/dev/null | sort -u | sort -t$'\t' -k1,1 -k2,2f |
+            awk -F'\t' '
+              function table(title) { printf "%s*%s*\n\n| Application | Version | Image | Digest |\n|---|---|---|---|\n", (NR > 1 ? "\n" : ""), title }
+              $1 != group { group = $1; table(group == 1 ? "Media servers" : "Download clients") }
+              { print $2 }')
+          [ -n "$pulled" ] || pulled="Not recorded."
           {
             echo "The end-to-end run against each server's latest release failed. An upstream release may have changed something AutoThrottle relies on."
             echo
