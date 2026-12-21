@@ -81,6 +81,23 @@ class Advisories(unittest.TestCase):
         self.assertIn("/pull/36", refs["#36"])
 
 
+class Distinct(unittest.TestCase):
+    def test_a_cve_aliased_by_a_go_advisory_is_one_line(self):
+        osvs = {"CVE-2026-97047": {}, "GO-2026-7052": {"aliases": ["CVE-2026-97047"]},
+                "GO-2026-7037": {"aliases": ["CVE-2026-97048"]}, "CVE-2026-1": {}}
+        self.assertEqual(rn.distinct(list(osvs), osvs), ["GO-2026-7052", "GO-2026-7037", "CVE-2026-1"])
+
+    def test_go_kept_over_ghsa_when_they_name_each_other(self):
+        osvs = {"GHSA-aaaa": {"aliases": ["CVE-1", "GO-1"]}, "GO-1": {"aliases": ["CVE-1", "GHSA-aaaa"]}}
+        self.assertEqual(rn.distinct(list(osvs), osvs), ["GO-1"])
+
+    def test_advisories_writes_one_line_for_both_names(self):
+        osvs = {"GO-2026-7052": {"summary": "Excessive CPU usage", "aliases": ["CVE-2026-97047"]},
+                "CVE-2026-97047": {}}
+        lines, _ = rn.advisories("CVE-2026-97047 GO-2026-7052", "", {}, fetch=lambda v: osvs[v])
+        self.assertEqual(lines, ["- [GO-2026-7052]: excessive CPU usage \u2192 closed in this release."])
+
+
 class Unnamed(unittest.TestCase):
     def test_update_named_by_security_is_left_out(self):
         deps = ["Update Go to 1.27.5 by @r ([#36])", "Update modernc.org/sqlite to v1.64.0 by @r ([#36])"]

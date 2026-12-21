@@ -3,7 +3,8 @@
 
     release_notes.py changelog PREV TAG DATE [SUMMARY [SECURITY]]
         moves CHANGELOG.md's Unreleased entries under TAG, released on DATE;
-        SECURITY lists the IDs of the vulnerabilities it fixes
+        SECURITY lists the IDs of the vulnerabilities it closes, which the
+        release finds by scanning PREV's image and its own
     release_notes.py section TAG
         prints TAG's entry, as the release's notes
     release_notes.py shipped PREV
@@ -25,8 +26,8 @@ Added, Fix under Fixed, the rest under Changed.
 Dependencies are not a type of change: an update that matters to users
 is written under its type like anything else. A release that only
 updates dependencies lists them under Changed, with who updated each and
-in which pull request (or commit). A security release from the weekly
-scan lists what it closes under Security, one line each: the ID, linked
+in which pull request (or commit). Every release lists the vulnerabilities
+it closes under Security, one line each: the ID, linked
 to its advisory, then the advisory's own summary and, after an arrow, the update
 that closed it, found by matching the advisory's fixed version against what
 changed since the last release. An update named there isn't listed
@@ -227,15 +228,30 @@ def reference(sha, subject, refs):
     return f"([{label}])"
 
 
+def distinct(vulns, osvs):
+    """One ID per vulnerability, in the order given. Scanners name the same
+    one differently (govulncheck GO-2026-7052, Trivy its CVE), and an
+    advisory lists its other names as aliases: Go's own ID is kept over
+    GitHub's, and either over the CVE."""
+    rank = {"GO": 0, "GHSA": 1, "CVE": 2}
+    names = {v: {v, *osvs[v].get("aliases", [])} for v in vulns}
+    kept = []
+    for vuln in sorted(vulns, key=lambda v: rank[v.split("-")[0]]):
+        if not any(names[vuln] & names[k] for k in kept):
+            kept.append(vuln)
+    return [v for v in vulns if v in kept]
+
+
 def advisories(ids, prev, refs, fetch=fetch_advisory):
     """Security lines for the vulnerabilities a release closes, and the
     updates they name as (name, new), for Changed to leave out."""
     lines, named = [], set()
-    vulns = re.findall(r"(?:GO|CVE|GHSA)-[\w-]+", ids)
+    vulns = list(dict.fromkeys(re.findall(r"(?:GO|CVE|GHSA)-[\w-]+", ids)))
     updates = dependency_updates(prev) if prev and vulns else []
-    for vuln in vulns:
+    osvs = {vuln: fetch(vuln) for vuln in vulns}
+    for vuln in distinct(vulns, osvs):
         refs[vuln] = ADVISORIES[vuln.split("-")[0]].format(vuln)
-        osv = fetch(vuln)
+        osv = osvs[vuln]
         line = f"- [{vuln}]"
         summary = describe(osv.get("summary", ""))
         if summary:
