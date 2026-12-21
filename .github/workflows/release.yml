@@ -92,6 +92,7 @@ jobs:
         run: |
           stable_tags() { git tag -l 'v*' --sort=-v:refname | { grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' || true; }; }
           last=$(stable_tags | head -n1)
+          [ "$GITHUB_EVENT_NAME" = pull_request ] && last=v1.2.0 # TEMPORARY: prove the comparison against a release with findings
           release=true
           case "$GITHUB_EVENT_NAME" in
             push)
