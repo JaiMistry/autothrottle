@@ -87,7 +87,14 @@ jobs:
         if: always() && inputs.latest
         env:
           MEDIA: ${{ inputs.media }}
+          # This job's outcome so far: the test is done by now.
+          STATUS: ${{ job.status }}
         run: |
+          case "$STATUS" in
+            success) result="✅ Passed" ;;
+            failure) result="❌ Failed" ;;
+            *) result="⚠️ Didn't finish" ;;
+          esac
           media=$(grep -A1 "^  $MEDIA:" test/e2e/compose.latest.yml | sed -n 's/.*image: //p')
           {
             for image in "$media" \
@@ -128,12 +135,15 @@ jobs:
               else
                 digest="not pulled"
               fi
+              # The media server's row says how its job went. Every job runs
+              # every download client, so theirs don't.
+              [ "$group" = 1 ] && app="$app | $result"
               printf "%s\t| %s | %s | \`%s\` | %s |\n" "$group" "$app" "${version:-unknown}" "$image" "$digest"
             done
           } > "versions-$MEDIA.md"
           sort -t$'\t' -k1,1 -k2,2f "versions-$MEDIA.md" | awk -F'\t' '
-            function table(title) { printf "%s*%s*\n\n| Application | Version | Image | Digest |\n|---|---|---|---|\n", (NR > 1 ? "\n" : ""), title }
-            $1 != group { group = $1; table(group == 1 ? "Media servers" : "Download clients") }
+            function table(title, columns) { printf "%s*%s*\n\n| %s |\n|%s\n", (NR > 1 ? "\n" : ""), title, columns, (columns ~ /Result/ ? "---|---|---|---|---|" : "---|---|---|---|") }
+            $1 != group { group = $1; if (group == 1) table("Media servers", "Application | Result | Version | Image | Digest"); else table("Download clients", "Application | Version | Image | Digest") }
             { print $2 }' >> "$GITHUB_STEP_SUMMARY"
 
       - name: Keep the versions
