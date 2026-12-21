@@ -92,7 +92,6 @@ jobs:
         run: |
           stable_tags() { git tag -l 'v*' --sort=-v:refname | { grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' || true; }; }
           last=$(stable_tags | head -n1)
-          [ "$GITHUB_EVENT_NAME" = pull_request ] && last=v1.2.0 # TEMPORARY: prove the comparison against a release with findings
           release=true
           case "$GITHUB_EVENT_NAME" in
             push)
@@ -230,7 +229,7 @@ jobs:
         if: steps.version.outputs.release == 'true' && steps.version.outputs.prev != '' && steps.build.outcome == 'success'
         continue-on-error: true
         env:
-          PREV: ${{ steps.version.outputs.prev }}
+          PREV: v1.2.0 # TEMPORARY: compare with a release that had findings
         run: |
           # Docker's tags have no v: v1.2.1 is jaimistry/autothrottle:1.2.1.
           previous="jaimistry/autothrottle:${PREV#v}"
@@ -274,7 +273,7 @@ jobs:
         id: closed
         if: steps.version.outputs.release == 'true' && steps.version.outputs.prev != ''
         env:
-          PREV: ${{ steps.version.outputs.prev }}
+          PREV: v1.2.0 # TEMPORARY: compare with a release that had findings
           BUILD: ${{ steps.build.outcome }}
           GOVULNCHECK: ${{ steps.govulncheck.outcome }}
           TRIVY_PREVIOUS: ${{ steps.trivy-previous.outcome }}
