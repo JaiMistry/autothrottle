@@ -7,6 +7,10 @@ and AutoThrottle adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- qBittorrent no longer bans AutoThrottle's address after its password changes. AutoThrottle now keeps one signed-in session instead of signing in for every change, and a password qBittorrent rejects isn't sent again until it's updated in Configuration or a connection test passes.
+
 ### Security
 
 - Sign-in attempts are now limited per visitor's address instead of across everyone, so someone guessing can't lock you out, and only failed attempts count. Behind a reverse proxy, set the new `TRUSTED_PROXIES` to your proxy's address or range so each visitor gets their own limit.
