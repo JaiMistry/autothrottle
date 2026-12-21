@@ -216,7 +216,7 @@ jobs:
         if: steps.version.outputs.release == 'true' && steps.version.outputs.prev != ''
         continue-on-error: true
         env:
-          PREV: ${{ steps.version.outputs.prev }}
+          PREV: v1.2.0 # TEMPORARY: a release that had findings
         run: |
           # Docker's tags have no v: v1.2.1 is jaimistry/autothrottle:1.2.1.
           previous="jaimistry/autothrottle:${PREV#v}"
