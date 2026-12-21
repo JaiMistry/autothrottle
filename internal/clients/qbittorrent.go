@@ -167,10 +167,13 @@ func qbittorrentLogin(ctx context.Context, baseURL, username, password string) (
 	defer func() { _ = resp.Body.Close() }()
 
 	// 4.x answers 200 "Ok." or 200 "Fails."; 5.x answers 204 with no body,
-	// still setting the cookie. Both shapes must be accepted.
+	// still setting the cookie, or 401 for a wrong password. Both shapes
+	// must be accepted.
 	switch {
 	case resp.StatusCode == http.StatusNoContent:
 		return client, nil
+	case resp.StatusCode == http.StatusUnauthorized:
+		return nil, errQBittorrentLoginRejected
 	case resp.StatusCode == http.StatusForbidden:
 		return nil, fmt.Errorf("login refused: too many failed attempts, this address is banned for a while")
 	case resp.StatusCode != http.StatusOK:

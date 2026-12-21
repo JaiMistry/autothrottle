@@ -11,9 +11,12 @@ import (
 )
 
 // qbitStub is a qBittorrent that counts sign-ins, accepts one password,
-// and can forget its sessions the way a restart does.
+// and can forget its sessions the way a restart does. It refuses a wrong
+// password the way 5.x does (401), or the way 4.x does (200 "Fails.") with
+// v4 set.
 type qbitStub struct {
 	mu       sync.Mutex
+	v4       bool
 	password string
 	sid      string
 	logins   int
@@ -28,7 +31,11 @@ func newQbitStub(t *testing.T, password string) (*qbitStub, *httptest.Server) {
 		if r.URL.Path == "/api/v2/auth/login" {
 			stub.logins++
 			if r.FormValue("password") != stub.password {
-				_, _ = w.Write([]byte("Fails."))
+				if stub.v4 {
+					_, _ = w.Write([]byte("Fails."))
+				} else {
+					http.Error(w, "Unauthorized", http.StatusUnauthorized)
+				}
 				return
 			}
 			http.SetCookie(w, &http.Cookie{Name: "SID", Value: stub.sid, Path: "/"})
@@ -84,7 +91,15 @@ func TestQBittorrentSignsInAgainWhenItsSessionEnds(t *testing.T) {
 // A rejected password is sent once, however often the apply is retried,
 // so qBittorrent never bans AutoThrottle's address over it.
 func TestQBittorrentDoesNotResendARejectedPassword(t *testing.T) {
+	for _, v4 := range []bool{false, true} {
+		name := map[bool]string{false: "qBittorrent 5", true: "qBittorrent 4"}[v4]
+		t.Run(name, func(t *testing.T) { testRejectedPasswordNotResent(t, v4) })
+	}
+}
+
+func testRejectedPasswordNotResent(t *testing.T, v4 bool) {
 	stub, srv := newQbitStub(t, "right")
+	stub.v4 = v4
 	var first error
 	for i := range 10 {
 		err := SetQBittorrentLimits(context.Background(), srv.URL, "u", "wrong", 500, 100)

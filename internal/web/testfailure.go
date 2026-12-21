@@ -79,7 +79,8 @@ func classifyProbeError(kind probeKind, err error, elapsed time.Duration) (field
 
 	case strings.Contains(msg, "401"), strings.Contains(msg, "403"),
 		strings.Contains(msg, "unauthorized"), strings.Contains(msg, "forbidden"),
-		strings.Contains(msg, "credential"), strings.Contains(msg, "invalid token"):
+		strings.Contains(msg, "credential"), strings.Contains(msg, "invalid token"),
+		strings.Contains(msg, "username or password is incorrect"):
 		switch kind {
 		case probeDownloader:
 			return []string{fieldCredential}, "Reached the WebUI, but the username or password was rejected."
