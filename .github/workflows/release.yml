@@ -201,20 +201,72 @@ jobs:
       # What this release closes: the previous release and this build,
       # scanned the way the weekly scan does it, and each vulnerability found
       # in the first but not the second gets a Security line in the notes.
-      # A scan that breaks never holds the release back: it goes out without
-      # those lines, with a warning.
+      # Only a vulnerability the previous release had can be closed, so when
+      # it has none (the weekly scan keeps it that way) this build isn't
+      # built or scanned at all. A scan that breaks never holds the release
+      # back: it goes out without those lines, with a warning.
       - uses: actions/setup-go@v7
         if: steps.version.outputs.release == 'true' && steps.version.outputs.prev != ''
         with:
           go-version: "1.27.5"
           cache: false
 
-      - uses: docker/setup-buildx-action@v4
+      - name: govulncheck, the previous release
+        id: govulncheck-previous
         if: steps.version.outputs.release == 'true' && steps.version.outputs.prev != ''
+        continue-on-error: true
+        env:
+          PREV: ${{ steps.version.outputs.prev }}
+        run: |
+          # Docker's tags have no v: v1.2.1 is jaimistry/autothrottle:1.2.1.
+          previous="jaimistry/autothrottle:${PREV#v}"
+          echo "image=$previous" >> "$GITHUB_OUTPUT"
+          docker pull -q "$previous"
+          id=$(docker create "$previous")
+          docker cp "$id:/autothrottle" ./autothrottle-previous
+          docker rm "$id" >/dev/null
+          go install golang.org/x/vuln/cmd/govulncheck@latest
+          status=0
+          govulncheck -mode=binary ./autothrottle-previous > govulncheck-previous.txt || status=$?
+          case "$status" in 0|3) ;; *) cat govulncheck-previous.txt; exit "$status" ;; esac
+
+      - name: Trivy, the previous release
+        id: trivy-previous
+        if: steps.govulncheck-previous.outcome == 'success'
+        continue-on-error: true
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: ${{ steps.govulncheck-previous.outputs.image }}
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+          exit-code: "1"
+          output: trivy-previous.txt
+
+      # Trivy fails both for findings and for breaking: only a report tells
+      # them apart.
+      - name: Anything to close
+        id: previous
+        if: steps.version.outputs.release == 'true' && steps.version.outputs.prev != ''
+        env:
+          PREV: ${{ steps.version.outputs.prev }}
+          GOVULNCHECK: ${{ steps.govulncheck-previous.outcome }}
+          TRIVY: ${{ steps.trivy-previous.outcome }}
+        run: |
+          if [ "$GOVULNCHECK" != success ] || [ "$TRIVY" = skipped ] || { [ "$TRIVY" = failure ] && [ ! -s trivy-previous.txt ]; }; then
+            echo "::warning::Couldn't scan $PREV (see its steps), so this release's notes list no vulnerabilities it closes."
+            echo "state=broken" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          found=$(.github/scripts/vulnerability_ids.sh govulncheck-previous.txt trivy-previous.txt | paste -sd' ' -)
+          echo "In $PREV: ${found:-nothing}"
+          echo "state=$([ -n "$found" ] && echo findings || echo clean)" >> "$GITHUB_OUTPUT"
+
+      - uses: docker/setup-buildx-action@v4
+        if: steps.previous.outputs.state == 'findings'
 
       - name: Build this release for the scan
         id: build
-        if: steps.version.outputs.release == 'true' && steps.version.outputs.prev != ''
+        if: steps.previous.outputs.state == 'findings'
         continue-on-error: true
         uses: docker/build-push-action@v7
         with:
@@ -222,44 +274,22 @@ jobs:
           load: true
           tags: autothrottle:next
           cache-from: type=gha,scope=release
-          cache-to: type=gha,mode=max,scope=release
 
-      - name: govulncheck, the previous release and this one
-        id: govulncheck
-        if: steps.version.outputs.release == 'true' && steps.version.outputs.prev != '' && steps.build.outcome == 'success'
+      - name: govulncheck, this release
+        id: govulncheck-next
+        if: steps.build.outcome == 'success'
         continue-on-error: true
-        env:
-          PREV: ${{ steps.version.outputs.prev }}
         run: |
-          # Docker's tags have no v: v1.2.1 is jaimistry/autothrottle:1.2.1.
-          previous="jaimistry/autothrottle:${PREV#v}"
-          echo "previous=$previous" >> "$GITHUB_OUTPUT"
-          docker pull -q "$previous"
-          go install golang.org/x/vuln/cmd/govulncheck@latest
-          for image in "$previous:previous" "autothrottle:next:next"; do
-            id=$(docker create "${image%:*}")
-            docker cp "$id:/autothrottle" "./autothrottle-${image##*:}"
-            docker rm "$id" >/dev/null
-            status=0
-            govulncheck -mode=binary "./autothrottle-${image##*:}" > "govulncheck-${image##*:}.txt" || status=$?
-            case "$status" in 0|3) ;; *) cat "govulncheck-${image##*:}.txt"; exit "$status" ;; esac
-          done
-
-      - name: Trivy, the previous release
-        id: trivy-previous
-        if: steps.govulncheck.outcome == 'success'
-        continue-on-error: true
-        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
-        with:
-          image-ref: ${{ steps.govulncheck.outputs.previous }}
-          severity: CRITICAL,HIGH
-          ignore-unfixed: true
-          exit-code: "1"
-          output: trivy-previous.txt
+          id=$(docker create autothrottle:next)
+          docker cp "$id:/autothrottle" ./autothrottle-next
+          docker rm "$id" >/dev/null
+          status=0
+          govulncheck -mode=binary ./autothrottle-next > govulncheck-next.txt || status=$?
+          case "$status" in 0|3) ;; *) cat govulncheck-next.txt; exit "$status" ;; esac
 
       - name: Trivy, this release
         id: trivy-next
-        if: steps.govulncheck.outcome == 'success'
+        if: steps.govulncheck-next.outcome == 'success'
         continue-on-error: true
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
@@ -271,26 +301,16 @@ jobs:
 
       - name: Vulnerabilities this release closes
         id: closed
-        if: steps.version.outputs.release == 'true' && steps.version.outputs.prev != ''
+        if: steps.previous.outputs.state == 'findings'
         env:
           PREV: ${{ steps.version.outputs.prev }}
           BUILD: ${{ steps.build.outcome }}
-          GOVULNCHECK: ${{ steps.govulncheck.outcome }}
-          TRIVY_PREVIOUS: ${{ steps.trivy-previous.outcome }}
-          TRIVY_NEXT: ${{ steps.trivy-next.outcome }}
+          GOVULNCHECK: ${{ steps.govulncheck-next.outcome }}
+          TRIVY: ${{ steps.trivy-next.outcome }}
         run: |
-          # Trivy fails both for findings and for breaking: only a report
-          # tells them apart.
-          broken=""
-          [ "$BUILD" = success ] || broken="the build"
-          [ "$GOVULNCHECK" = success ] || broken="${broken:-govulncheck}"
-          for report in trivy-previous.txt:"$TRIVY_PREVIOUS" trivy-next.txt:"$TRIVY_NEXT"; do
-            if [ "${report#*:}" = skipped ] || { [ "${report#*:}" = failure ] && [ ! -s "${report%%:*}" ]; }; then
-              broken="${broken:-Trivy}"
-            fi
-          done
-          if [ -n "$broken" ]; then
-            echo "::warning::Couldn't compare $PREV with this release ($broken failed; see its step), so its notes list no vulnerabilities it closes."
+          if [ "$BUILD" != success ] || [ "$GOVULNCHECK" != success ] || [ "$TRIVY" = skipped ] ||
+              { [ "$TRIVY" = failure ] && [ ! -s trivy-next.txt ]; }; then
+            echo "::warning::Couldn't scan this release (see its steps), so its notes list no vulnerabilities it closes."
             exit 0
           fi
           closed=$(comm -23 <(.github/scripts/vulnerability_ids.sh govulncheck-previous.txt trivy-previous.txt) \
