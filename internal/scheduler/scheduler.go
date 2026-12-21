@@ -670,8 +670,8 @@ func (s *Scheduler) decideAndApply(ctx context.Context) {
 }
 
 // recordThrottlePeriod opens or closes the throttle period when
-// throttling as a whole starts or stops.
-func (s *Scheduler) recordThrottlePeriod() {
+// throttling as a whole starts or stops, and reports whether it did.
+func (s *Scheduler) recordThrottlePeriod() bool {
 	s.historyMu.Lock()
 	defer s.historyMu.Unlock()
 
@@ -706,6 +706,7 @@ func (s *Scheduler) recordThrottlePeriod() {
 	if throttling != was {
 		live.Notify(s.notify, live.History)
 	}
+	return throttling != was
 }
 
 // ThrottlingSince is when the current throttle period began; ok is
@@ -774,6 +775,12 @@ func (s *Scheduler) applyState(ctx context.Context, r resolution) {
 		MediaServerID: sql.NullInt64{Int64: causeServerID, Valid: causeServerID != 0},
 	}); err != nil {
 		slog.Error("scheduler: recording event", "error", err)
+	}
+	// The period, and the Dashboard's timer, start with the first client
+	// throttled, not once the slowest has answered. The end of the resolve
+	// tells the Dashboard about everything else.
+	if throttled && s.recordThrottlePeriod() {
+		live.Notify(s.notify, live.Dashboard)
 	}
 }
 

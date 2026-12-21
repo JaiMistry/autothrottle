@@ -8,6 +8,9 @@
         prints TAG's entry, as the release's notes
     release_notes.py shipped PREV
         exits 0 if anything that ships changed since PREV
+    release_notes.py level
+        prints the smallest release the Unreleased entries allow: patch,
+        minor or major
 
 CHANGELOG.md follows Keep a Changelog: each change that people would
 notice adds its line under Unreleased as it lands. A release moves those
@@ -23,15 +26,25 @@ Dependencies are not a type of change: an update that matters to users
 is written under its type like anything else. A release that only
 updates dependencies lists them under Changed, with who updated each and
 in which pull request (or commit). A security release from the weekly
-scan lists what it fixes under Security, each by its ID, linked to its
-advisory.
+scan lists what it closes under Security, one line each: the ID, linked
+to its advisory, then the advisory's own summary and, after an arrow, the update
+that closed it, found by matching the advisory's fixed version against what
+changed since the last release. An update named there isn't listed
+again under Changed.
 A section with nothing in it is left out.
+
+Semantic Versioning decides the level: Fixed and Security allow a patch,
+Added, Changed and Deprecated need a minor release, and Removed, or an
+entry marked **Breaking:**, a major one. Only what was written under
+Unreleased counts: a change people would notice always writes its line
+there, so commits without one are internal.
 """
 import json
 import os
 import re
 import subprocess
 import sys
+import urllib.request
 
 REPO = os.environ.get("GITHUB_REPOSITORY", "JaiMistry/autothrottle")
 CHANGELOG = "CHANGELOG.md"
@@ -67,7 +80,7 @@ def commits(prev):
             yield sha, author, subject, files
 
 
-def go_requires(ref):
+def go_requires(ref, indirect=False):
     mods, block = {}, False
     for line in show(ref, "go.mod").splitlines():
         line = line.strip()
@@ -77,7 +90,7 @@ def go_requires(ref):
         if block and line == ")":
             block = False
             continue
-        if "// indirect" in line:
+        if "// indirect" in line and not indirect:
             continue
         parts = line.removeprefix("require ").split() if block or line.startswith("require ") else []
         if len(parts) >= 2:
@@ -130,14 +143,112 @@ ADVISORIES = {"GO": "https://pkg.go.dev/vuln/{}", "CVE": "https://nvd.nist.gov/v
               "GHSA": "https://github.com/advisories/{}"}
 
 
-def advisories(ids, refs):
-    """Security lines for the vulnerabilities a release fixes, each led by
-    its ID as a reference to its advisory, added to refs."""
-    lines = []
-    for vuln in re.findall(r"(?:GO|CVE|GHSA)-[\w-]+", ids):
+def fetch_advisory(vuln):
+    """The advisory in OSV form, or {} when it can't be had: a line then
+    says less, never something made up."""
+    url = (f"https://vuln.go.dev/ID/{vuln}.json" if vuln.startswith("GO-")
+           else f"https://api.osv.dev/v1/vulns/{vuln}")
+    try:
+        with urllib.request.urlopen(url, timeout=15) as resp:
+            return json.load(resp)
+    except Exception as err:  # noqa: BLE001 (any failure means no details)
+        print(f"Couldn't read the advisory for {vuln}: {err}", file=sys.stderr)
+        return {}
+
+
+def describe(summary):
+    """An advisory's summary as the rest of a sentence: a plain capitalised
+    first word lowercased (Excessive, not HTTPS or ReverseProxy), no full stop."""
+    summary = " ".join((summary or "").split()).rstrip(".")
+    first = summary.split(" ", 1)[0]
+    if first[:1].isupper() and first[1:].islower():
+        summary = summary[0].lower() + summary[1:]
+    return summary
+
+
+def parse_version(v):
+    """1.27.5, v0.51.0 or go1.27.5 as a tuple to compare; None if not a version."""
+    m = re.match(r"^(?:go|v)?(\d+(?:\.\d+)*)", v or "")
+    return tuple(int(x) for x in m.group(1).split(".")) if m else None
+
+
+def fixed_versions(osv):
+    """{package: [versions that fix it]} from an advisory; Go's own library is "Go"."""
+    out = {}
+    for affected in osv.get("affected", []):
+        name = affected.get("package", {}).get("name", "")
+        if name in ("stdlib", "toolchain"):
+            name = "Go"
+        for r in affected.get("ranges", []):
+            for event in r.get("events", []):
+                if "fixed" in event:
+                    out.setdefault(name, []).append(event["fixed"])
+    return out
+
+
+def dependency_updates(prev):
+    """Each version change since PREV as (name, old, new, sha, author, subject)."""
+    found = []
+    for sha, author, subject, files in commits(prev):
+        if not any(f in DEP_FILES for f in files):
+            continue
+        # Indirect modules too: a vulnerability can be in one.
+        for read in (images, lambda ref: go_requires(ref, indirect=True), npm_direct):
+            old, new = read(f"{sha}^"), read(sha)
+            for name in new:
+                if old.get(name) and old[name] != new[name]:
+                    found.append((name, old[name], new[name], sha, author, subject))
+    return found
+
+
+def closing_update(osv, updates):
+    """The update that raised a package to a version fixing the advisory,
+    from below that version to it or past it. A fix listed for another
+    release line (1.26.12 beside 1.27.5) is never between the two."""
+    fixes = fixed_versions(osv)
+    for name, old, new, *rest in reversed(updates):
+        a, b = parse_version(old), parse_version(new)
+        if not a or not b or name not in fixes:
+            continue
+        for f in map(parse_version, fixes[name]):
+            if f and a < f <= b:
+                return (name, old, new, *rest)
+    return None
+
+
+def reference(sha, subject, refs):
+    """([#36]) for a pull request, ([e47ea62]) for a commit, its link added to refs."""
+    pr = re.search(r"\(#(\d+)\)$", subject)
+    if pr:
+        label, url = f"#{pr.group(1)}", f"https://github.com/{REPO}/pull/{pr.group(1)}"
+    else:
+        label, url = sha[:7], f"https://github.com/{REPO}/commit/{sha}"
+    refs[label] = url
+    return f"([{label}])"
+
+
+def advisories(ids, prev, refs, fetch=fetch_advisory):
+    """Security lines for the vulnerabilities a release closes, and the
+    updates they name as (name, new), for Changed to leave out."""
+    lines, named = [], set()
+    vulns = re.findall(r"(?:GO|CVE|GHSA)-[\w-]+", ids)
+    updates = dependency_updates(prev) if prev and vulns else []
+    for vuln in vulns:
         refs[vuln] = ADVISORIES[vuln.split("-")[0]].format(vuln)
-        lines.append(f"- [{vuln}] is fixed.")
-    return lines
+        osv = fetch(vuln)
+        line = f"- [{vuln}]"
+        summary = describe(osv.get("summary", ""))
+        if summary:
+            line += f": {summary}"
+        update = closing_update(osv, updates)
+        if update:
+            name, _, new, sha, _, subject = update
+            named.add((name, new))
+            line += f" → closed by updating {name} to {new}. {reference(sha, subject, refs)}"
+        else:
+            line += " → closed in this release."
+        lines.append(line)
+    return lines, named
 
 
 def person(name):
@@ -149,13 +260,7 @@ def person(name):
 def credit(sha, author, subject, refs):
     """by @author (#12), or (the commit) when it didn't come from a pull
     request. Either is a reference, its link added to refs."""
-    pr = re.search(r"\(#(\d+)\)$", subject)
-    if pr:
-        label, url = f"#{pr.group(1)}", f"https://github.com/{REPO}/pull/{pr.group(1)}"
-    else:
-        label, url = sha[:7], f"https://github.com/{REPO}/commit/{sha}"
-    refs[label] = url
-    return f"by {person(author)} ([{label}])"
+    return f"by {person(author)} {reference(sha, subject, refs)}"
 
 
 def linkify(text):
@@ -189,6 +294,28 @@ def generated(prev, refs):
     return sections
 
 
+LEVELS = ("patch", "minor", "major")
+SECTION_LEVEL = {"Fixed": "patch", "Security": "patch", "Added": "minor", "Changed": "minor",
+                 "Deprecated": "minor", "Removed": "major"}
+
+
+def level(unreleased):
+    """The smallest release the Unreleased entries allow."""
+    need = "patch"
+    found = [SECTION_LEVEL.get(h.strip(), "minor") for h in re.findall(r"^### (.+)$", unreleased, re.M)]
+    if re.search(r"\*\*Breaking:\*\*", unreleased):
+        found.append("major")
+    for lvl in found:
+        if LEVELS.index(lvl) > LEVELS.index(need):
+            need = lvl
+    return need
+
+
+def unnamed(dependency_lines, named):
+    """The dependency lines less those a Security line names as what closed it."""
+    return [d for d in dependency_lines if not any(d.startswith(f"Update {n} to {v} ") for n, v in named)]
+
+
 def split(text):
     """The changelog as (head, unreleased body, the rest), the rest starting at the first release."""
     m = re.search(r"^## \[Unreleased\][^\n]*\n", text, re.M)
@@ -208,6 +335,7 @@ def changelog(prev, tag, date, summary="", security=""):
 
     refs = {}
     found = generated(prev, refs) if prev else {}
+    fixes, named = advisories(security, prev, refs)
     body = [linkify(summary.strip()), ""] if summary.strip() else []
     if unreleased:
         body += [linkify(unreleased), ""]
@@ -218,11 +346,10 @@ def changelog(prev, tag, date, summary="", security=""):
         # Dependency updates are listed only in a release that has nothing
         # else: then they are what changed.
         if not any(found[t] for t in ("Added", "Changed", "Fixed")):
-            found["Changed"] = found["Dependencies"]
+            found["Changed"] = unnamed(found["Dependencies"], named)
         for title in ("Added", "Changed", "Fixed"):
             if found[title]:
                 body += [f"### {title}", "", *[f"- {i}" for i in found[title]], ""]
-    fixes = advisories(security, refs)
     if fixes:
         # Security is the last type, so fixes join a Security section
         # written by hand when it ends the entry.
@@ -260,8 +387,9 @@ def section(tag):
     out = body + "\n"
     if link and "/compare/" in link.group(1):
         out += f"\n**Full Changelog**: {link.group(1)}\n"
-    # The references it uses, defined at the bottom of the file, come along.
-    used = dict.fromkeys(re.findall(r"\[([^\[\]]+)\](?![(:\[])", body))
+    # The references it uses, defined at the bottom of the file, come along,
+    # including one followed by a colon: a Security line leads with its ID.
+    used = dict.fromkeys(re.findall(r"\[([^\[\]]+)\](?![(\[])", body))
     defs = [d.group(0) for label in used if (d := re.search(rf"^\[{re.escape(label)}\]: \S+$", text, re.M))]
     if defs:
         out += "\n" + "\n".join(defs) + "\n"
@@ -274,6 +402,9 @@ if __name__ == "__main__":
         changelog(args[0], args[1], args[2], *args[3:5])
     elif cmd == "section":
         sys.stdout.write(section(args[0]))
+    elif cmd == "level":
+        with open(CHANGELOG) as f:
+            print(level(split(f.read())[1]))
     elif cmd == "shipped":
         sys.exit(0 if next(commits(args[0]), None) else 1)
     else:

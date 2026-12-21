@@ -57,6 +57,7 @@ permissions:
   contents: write # to create the GitHub release and its tag
   packages: write
   actions: write # to start the scan of what was released
+  issues: write # to say why a monthly release is waiting
 
 # Releases queue behind each other; a dry run only replaces an older one
 # for the same pull request.
@@ -150,6 +151,47 @@ jobs:
           fi
           stable=true
           case "$tag" in *-*) stable=false ;; esac
+
+          # Semantic Versioning: what's written under Unreleased sets the
+          # smallest release allowed (release_notes.py level), so a feature
+          # never goes out as a patch. The monthly release waits and opens
+          # an issue saying why. One started by hand, or by a pushed tag,
+          # is refused.
+          need=$(python3 .github/scripts/release_notes.py level)
+          bump="major"
+          if [ -n "$last" ]; then
+            IFS=. read -r from_major from_minor _ <<< "${last#v}"
+            IFS=. read -r to_major to_minor _ <<< "${tag#v}"
+            if [ "$to_major" != "$from_major" ]; then bump="major"
+            elif [ "${to_minor%%-*}" != "$from_minor" ]; then bump="minor"
+            else bump="patch"; fi
+          fi
+          rank() { case "$1" in patch) echo 0 ;; minor) echo 1 ;; *) echo 2 ;; esac; }
+          if [ "$release" = true ] && [ "$(rank "$bump")" -lt "$(rank "$need")" ]; then
+            why="What's written under Unreleased needs a $need release, but this would be $tag, a $bump release."
+            case "$GITHUB_EVENT_NAME" in
+              schedule)
+                echo "::warning::$why No release this month."
+                title="A release is waiting for your call"
+                body="$why So the monthly release didn't go out. Start one by hand with bump set to $need: $GITHUB_SERVER_URL/$GH_REPO/actions/workflows/release.yml"
+                open=$(gh issue list --state open --search "in:title \"$title\"" --json number,title \
+                  --jq ".[] | select(.title == \"$title\") | .number" | head -n1)
+                if [ -n "$open" ]; then
+                  gh issue comment "$open" --body "$body"
+                else
+                  gh issue create --title "$title" --body "$body"
+                fi
+                release=false
+                ;;
+              pull_request)
+                echo "::warning::$why (a dry run: nothing is published either way)"
+                ;;
+              *)
+                echo "::error::$why Start it again with bump set to $need."
+                exit 1
+                ;;
+            esac
+          fi
           [ "$release" = true ] && echo "Releasing $tag"
           [ "$GITHUB_EVENT_NAME" = pull_request ] && echo "(a dry run: nothing is published)"
           {
@@ -343,7 +385,11 @@ jobs:
           for arch in amd64 arm64; do
             docker pull -q --platform "linux/$arch" "ghcr.io/jaimistry/autothrottle:$version"
             docker tag "ghcr.io/jaimistry/autothrottle:$version" "jaimistry/autothrottle:$version"
-            docker save "jaimistry/autothrottle:$version" | gzip -9 > "autothrottle-$TAG-linux-$arch.tar.gz"
+            # --platform: the runner keeps every architecture pulled under
+            # one name, and a plain save writes them all, labelled as the
+            # runner's own (v1.1.3 and v1.2.0's arm64 files loaded amd64).
+            docker save --platform "linux/$arch" "jaimistry/autothrottle:$version" | gzip -9 > "autothrottle-$TAG-linux-$arch.tar.gz"
+            python3 .github/scripts/check_archive.py "autothrottle-$TAG-linux-$arch.tar.gz" "$arch"
           done
 
       - name: Fetch the Windows installer
@@ -392,3 +438,18 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: gh workflow run scan.yml --ref main
+
+  # GitHub sends the failure hook nothing for a run its own token started,
+  # as the Scan starts a security release, so this reports the failure itself.
+  report-failure:
+    needs: [plan, windows, publish, docker-hub-description, scan]
+    if: failure() && github.event_name == 'workflow_dispatch' && github.triggering_actor == 'github-actions[bot]'
+    uses: ./.github/workflows/failure-hook.yml
+    with:
+      run_url: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+      run_id: ${{ github.run_id }}
+      workflow: ${{ github.workflow }}
+      event: ${{ github.event_name }}
+      branch: ${{ github.ref_name }}
+      sha: ${{ github.sha }}
+    secrets: inherit

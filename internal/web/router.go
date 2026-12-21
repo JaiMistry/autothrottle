@@ -81,7 +81,7 @@ func New(database *db.DB, authenticator *auth.Authenticator, encryptionKey []byt
 		db:            database,
 		auth:          authenticator,
 		sessions:      auth.NewSessionManager(database),
-		limiter:       auth.NewLoginLimiter(),
+		limiter:       auth.NewLoginLimiter(authenticator.TrustedProxies()),
 		csrf:          csrf,
 		templates:     templates,
 		encryptionKey: encryptionKey,
