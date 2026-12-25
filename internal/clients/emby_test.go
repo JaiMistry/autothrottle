@@ -31,7 +31,7 @@ func TestEmbyStateCounts(t *testing.T) {
 	}
 }
 
-func TestEmbySessionIsLocal(t *testing.T) {
+func TestEmbySessionIsLocalByDefault(t *testing.T) {
 	cases := []struct {
 		endpoint string
 		want     bool
@@ -51,8 +51,8 @@ func TestEmbySessionIsLocal(t *testing.T) {
 		{"not-an-ip", false, "unparseable must not be treated as local"},
 	}
 	for _, c := range cases {
-		if got := embySessionIsLocal(c.endpoint); got != c.want {
-			t.Errorf("embySessionIsLocal(%q) = %v, want %v (%s)", c.endpoint, got, c.want, c.why)
+		if got := (embyNetworks{}).isLocal(c.endpoint); got != c.want {
+			t.Errorf("isLocal(%q) = %v, want %v (%s)", c.endpoint, got, c.want, c.why)
 		}
 	}
 }
