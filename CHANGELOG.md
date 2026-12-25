@@ -7,6 +7,11 @@ and AutoThrottle adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- With the local playback exemption on, AutoThrottle now goes by the local networks set in Jellyfin or Emby instead of treating every private address as local. Viewers on a VPN can then count as remote, or the other way around. If you haven't set any there, nothing changes.
+- When several Jellyfin devices share one address, which usually means a reverse proxy Jellyfin doesn't know about, the Logs page now says how to fix it. Remote viewers look local until then, so they don't throttle anything.
+
 ## [1.2.2] - 2026-12-21
 
 ### Fixed

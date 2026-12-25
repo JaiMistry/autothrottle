@@ -3,7 +3,6 @@ package clients
 import (
 	"context"
 	"fmt"
-	"net"
 	"net/http"
 	"strings"
 	"time"
@@ -18,20 +17,27 @@ type embyFlavor struct {
 	// keyInSocketURL is Emby's socket handshake, which takes the key as
 	// api_key. Jellyfin 12 refuses that form and reads only the header.
 	keyInSocketURL bool
+	// networkPath is where the server's own local networks are set, and
+	// networkExclusions whether "!" in the list leaves some out.
+	networkPath       string
+	networkExclusions bool
 }
 
 var flavorEmby = embyFlavor{
 	name:           "Emby",
 	webSocketPath:  "/embywebsocket",
 	keyInSocketURL: true,
+	networkPath:    "/System/Configuration",
 	setAuth: func(r *http.Request, apiKey string) {
 		r.Header.Set("X-Emby-Token", apiKey)
 	},
 }
 
 var flavorJellyfin = embyFlavor{
-	name:          "Jellyfin",
-	webSocketPath: "/socket",
+	name:              "Jellyfin",
+	webSocketPath:     "/socket",
+	networkPath:       "/System/Configuration/network",
+	networkExclusions: true,
 	setAuth: func(r *http.Request, apiKey string) {
 		// Jellyfin's documented form; X-Emby-Token is a legacy shim.
 		r.Header.Set("Authorization", fmt.Sprintf(
@@ -71,10 +77,11 @@ func (item *embyNowPlaying) isAudio() bool {
 type embySession struct {
 	ID     string `json:"Id"`
 	UserID string `json:"UserId"`
-	// RemoteEndPoint is "IP" or "IP:port"; see embySessionIsLocal.
+	// RemoteEndPoint is "IP" or "IP:port"; see embyNetworks.
 	RemoteEndPoint string `json:"RemoteEndPoint"`
 	// NowPlayingItem is null for an idle client.
 	NowPlayingItem *embyNowPlaying `json:"NowPlayingItem"`
+	DeviceID       string          `json:"DeviceId"`
 	DeviceName     string          `json:"DeviceName"`
 	PlayState      struct {
 		IsPaused      bool  `json:"IsPaused"`
@@ -116,31 +123,6 @@ func (s embySession) label() string {
 // so it counts; how long it goes on counting is pausedTracker's job.
 func embyStateCounts(s embySession) bool {
 	return s.NowPlayingItem != nil
-}
-
-// embySessionIsLocal infers locality from the client's address being
-// loopback, private (10/8, 172.16/12, 192.168/16, fc00::/7) or link-local.
-// A VPN can mislead it either way: a remote viewer given a private address,
-// as WireGuard usually does, counts as local though the stream crosses the
-// internet, while Tailscale's 100.64/10 addresses aren't private, so its
-// viewers count as remote. An unparseable address is non-local: throttling
-// when unsure only costs some speed.
-func embySessionIsLocal(remoteEndPoint string) bool {
-	host := strings.TrimSpace(remoteEndPoint)
-	if host == "" {
-		return false
-	}
-	if h, _, err := net.SplitHostPort(host); err == nil {
-		host = h
-	}
-	// A bracketed IPv6 address with no port.
-	host = strings.Trim(host, "[]")
-
-	ip := net.ParseIP(host)
-	if ip == nil {
-		return false
-	}
-	return ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast()
 }
 
 // TestEmby checks that baseURL reaches an Emby server and that apiKey

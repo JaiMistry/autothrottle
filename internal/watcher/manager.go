@@ -199,6 +199,9 @@ func (m *Manager) newWatcher(ms db.MediaServer, token string) (clients.SessionWa
 			e = clients.NewJellyfinWatcher(ms.URL, token, ms.SkipLocalPlayback)
 		}
 		e.SkipAudioPlayback = ms.SkipAudioPlayback
+		e.OnSharedAddress = func(address string) {
+			m.note("warn", fmt.Sprintf("Several devices on %s share the address %s, which is usually a reverse proxy. Remote viewers then look local, so they don't throttle anything. Add it to Known proxies in Jellyfin's Networking settings, then restart Jellyfin.", ms.Name, address), ms.ID)
+		}
 		w = e
 	default:
 		return nil, fmt.Errorf("no watcher implementation for type %q", ms.Type)
