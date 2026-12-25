@@ -94,18 +94,31 @@ func TestPlexKnowsAShowsLastEpisode(t *testing.T) {
 }
 
 // A lookup that fails holds the throttle as for any episode, and is
-// tried again on the next report.
+// tried again a minute later, not on every report.
 func TestAFailedFinaleLookupIsAskedAgain(t *testing.T) {
 	var asked atomic.Int32
 	w := NewPlexWatcher(fakePlexShow(t, nil, true, &asked).URL, "tok", false)
-	for range 2 {
+	snapshot := func() {
+		t.Helper()
 		sessions, err := w.Snapshot(context.Background())
 		if err != nil || len(sessions) != 1 || sessions[0].Finale || !sessions[0].Episode {
 			t.Fatalf("%+v, %v", sessions, err)
 		}
 	}
+	snapshot()
+	snapshot()
+	if asked.Load() != 1 {
+		t.Errorf("a failed lookup was asked %d times in a row, want once until it's due again", asked.Load())
+	}
+	w.finales.mu.Lock()
+	for id, a := range w.finales.answers {
+		a.at = a.at.Add(-finaleRetryAfter)
+		w.finales.answers[id] = a
+	}
+	w.finales.mu.Unlock()
+	snapshot()
 	if asked.Load() != 2 {
-		t.Errorf("a failed lookup was asked %d times, want again each time", asked.Load())
+		t.Errorf("a failed lookup was asked %d times, want again once a minute had passed", asked.Load())
 	}
 }
 

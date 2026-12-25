@@ -54,6 +54,17 @@ type embyNowPlaying struct {
 	Episode      *int   `json:"IndexNumber"`
 	RunTimeTicks int64  `json:"RunTimeTicks"` // .NET ticks, not ms
 	Type         string `json:"Type"`         // "Episode", "Movie", ...
+	MediaType    string `json:"MediaType"`    // "Video", "Audio", ...
+}
+
+// isAudio reports music, audiobooks and podcasts: MediaType "Audio", or
+// by type where a server leaves MediaType out ("Audio", Jellyfin's
+// "AudioBook"). A music video is video.
+func (item *embyNowPlaying) isAudio() bool {
+	if item == nil {
+		return false
+	}
+	return item.MediaType == "Audio" || item.Type == "Audio" || item.Type == "AudioBook"
 }
 
 // embySession is the subset of /Sessions this app reads.
@@ -108,9 +119,12 @@ func embyStateCounts(s embySession) bool {
 }
 
 // embySessionIsLocal infers locality from the client's address being
-// loopback, private or link-local, so a VPN client counts as local. An
-// unparseable address is non-local: throttling when unsure only costs
-// some speed.
+// loopback, private (10/8, 172.16/12, 192.168/16, fc00::/7) or link-local.
+// A VPN can mislead it either way: a remote viewer given a private address,
+// as WireGuard usually does, counts as local though the stream crosses the
+// internet, while Tailscale's 100.64/10 addresses aren't private, so its
+// viewers count as remote. An unparseable address is non-local: throttling
+// when unsure only costs some speed.
 func embySessionIsLocal(remoteEndPoint string) bool {
 	host := strings.TrimSpace(remoteEndPoint)
 	if host == "" {

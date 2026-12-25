@@ -48,7 +48,7 @@
     {{/* app.js ticks this forward from the boot timestamp. */}}
     {{template "readonly" dict "Label" "Uptime" "Value" .Uptime "Note" .About.BootNote "Tick" .About.BootUnix}}
     {{template "readonly" dict "Label" "Runtime" "Value" .About.Runtime "Note" "Currently running processes"}}
-    {{template "readonly" dict "Label" "Authentication" "Value" .AuthSummary "Note" .AuthNote}}
+    {{template "readonly" dict "Label" "Authentication" "Value" .AuthSummary "Tone" .AuthTone "Note" .AuthNote}}
     <div id="update-check">{{template "updatecheck" .Update}}</div>
   </section>
 </div>
@@ -110,7 +110,7 @@
 {{define "readonly"}}<div class="at-readonly">
   <span class="at-readonly-label">{{.Label}}</span>
   <span class="at-readonly-value">
-    <span{{if .Tick}} data-uptime-since="{{.Tick}}"{{end}}>{{.Value}}</span>
+    <span{{if .Tick}} data-uptime-since="{{.Tick}}"{{end}}{{if .Tone}} data-tone="{{.Tone}}"{{end}}>{{.Value}}</span>
     {{if .Note}}<span class="at-readonly-note">{{.Note}}</span>{{end}}
   </span>
 </div>{{end}}
@@ -155,7 +155,10 @@
   </div>
 </div>{{end}}
 
-{{/* Args: Legend, Tone, DownName, UpName, Down, Up, Note */}}
+{{/* Args: Legend, Tone, DownName, UpName, Down, Up, Note, and Warn: shown
+     while both rates are 0 (WarnOn for the first render, app.js after).
+     NoteHint ends the note with a hint for the types in NoteHintTypes only,
+     NoteHintOn saying whether the first render is one of them. */}}
 {{define "ratepair"}}<fieldset class="at-ratepair">
   {{if .Legend}}<legend class="at-ratepair-legend{{if ne .Tone "warn"}} at-ratepair-legend--default{{end}}">{{.Legend}}
     {{- if .Hint}}<span class="at-hint">
@@ -171,7 +174,14 @@
     {{template "ratefield" dict "Name" .UpName "Label" "Upload" "Value" .Up "Dir" "up"}}
     {{template "ratefield" dict "Name" .DownName "Label" "Download" "Value" .Down "Dir" "down"}}
   </div>
-  {{if .Note}}<span class="at-ratepair-note">{{.Note}}</span>{{end}}
+  {{if .Note}}<span class="at-ratepair-note">
+    {{- if .NoteHint}}{{leadWords .Note}}{{/* The hint wraps with the last word, never alone. */}}<span class="at-nowrap">{{lastWord .Note}}<span class="at-hint" data-types="{{.NoteHintTypes}}"{{if not .NoteHintOn}} hidden{{end}}>
+      <button type="button" class="at-hint-dot" aria-label="{{.NoteHint}}" aria-describedby="{{.NoteHintID}}">?</button>
+      <span class="at-hint-anchor"><span class="at-hint-bubble" id="{{.NoteHintID}}" role="tooltip">{{.NoteHint}}</span></span>
+    </span></span>
+    {{- else}}{{.Note}}{{end -}}
+  </span>{{end}}
+  {{if .Warn}}<span class="at-ratepair-note" data-tone="warn" data-ratewarn{{if not .WarnOn}} hidden{{end}}>{{.Warn}}</span>{{end}}
 </fieldset>{{end}}
 
 {{/* The Plex sign-in panel, swapped in place as the flow runs. */}}
@@ -237,7 +247,7 @@
     <header class="at-card-head"><h2 class="at-card-title">Media servers<span class="at-card-count">{{len .MediaServers}}</span></h2></header>
     <div class="at-tablewrap">
       <table class="at-table">
-        <thead><tr><th>Name</th><th>Type</th><th>URL</th><th>Local exempt</th><th>Sessions</th><th class="at-col-actions">Actions</th></tr></thead>
+        <thead><tr><th>Name</th><th>Type</th><th>URL</th><th>Local exempt</th><th>Audio exempt</th><th>Sessions</th><th class="at-col-actions">Actions</th></tr></thead>
         <tbody>
         {{range .MediaServers}}
           <tr>
@@ -245,6 +255,7 @@
             <td class="at-cell--mono at-cell--dim">{{.Type}}</td>
             <td class="at-cell--mono at-cell--dim">{{.URL}}</td>
             <td class="at-cell--dim">{{if .SkipLocalPlayback}}Yes{{else}}No{{end}}</td>
+            <td class="at-cell--dim">{{if .SkipAudioPlayback}}Yes{{else}}No{{end}}</td>
             <td class="at-cell--mono"><span id="sess-ms-{{.ID}}">{{.Sessions}}</span></td>
             <td>
               <span class="at-rowactions">
@@ -259,9 +270,9 @@
             </td>
           </tr>
           {{/* A test result lands under its row; nothing is rendered until then. */}}
-          <tr><td colspan="6" class="at-testcell"><div id="ms-test-{{.ID}}"></div></td></tr>
+          <tr><td colspan="7" class="at-testcell"><div id="ms-test-{{.ID}}"></div></td></tr>
         {{else}}
-          <tr><td colspan="6" class="at-table-empty" style="border-bottom:0">No media servers yet.</td></tr>
+          <tr><td colspan="7" class="at-table-empty" style="border-bottom:0">No media servers yet.</td></tr>
         {{end}}
         </tbody>
       </table>
@@ -379,6 +390,15 @@
         </span>
       </label>
       <label class="at-check-label">
+        <input class="at-checkbox" type="checkbox" name="skip_audio_playback" {{if .EditMediaServer.SkipAudioPlayback}}checked{{end}}>
+        <span class="at-check-text">
+          <span>Ignore audio-only playback<span class="at-hint">
+            <button type="button" class="at-hint-dot" aria-label="This includes music, audiobooks and podcasts." aria-describedby="hint-skip-audio">?</button>
+            <span class="at-hint-anchor"><span class="at-hint-bubble" id="hint-skip-audio" role="tooltip">This includes music, audiobooks and podcasts.</span></span>
+          </span></span>
+        </span>
+      </label>
+      <label class="at-check-label">
         <input class="at-checkbox" type="checkbox" name="enabled" {{if .EditMediaServer.Enabled}}checked{{end}}>
         <span class="at-check-text"><span>Enabled</span></span>
       </label>
@@ -427,7 +447,12 @@
         "HintLabel" "Applied while a mapped server is playing." "HintID" "hint-throttled-rates"
         "DownName" "backup_download_limit" "UpName" "backup_upload_limit"
         "Down" .EditDownloader.BackupDownloadLimit "Up" .EditDownloader.BackupUploadLimit
-        "Note" "Rates are KB/s. 0 means unlimited, and the field says so as you type."}}
+        "Note" "Rates are KB/s. 0 means unlimited, and the field says so as you type."
+        "NoteHint" "Transmission counts a kB as 1,000 bytes, not 1,024, so it will show a slightly higher number on the client itself than you set here, such as 922 for 900."
+        "NoteHintID" "hint-transmission-units" "NoteHintTypes" "transmission"
+        "NoteHintOn" (eq .EditDownloader.Type "transmission")
+        "Warn" "Both throttled rates are 0 (unlimited), so throttling won't slow this client. Set at least one."
+        "WarnOn" (and (eq .EditDownloader.BackupDownloadLimit 0) (eq .EditDownloader.BackupUploadLimit 0))}}
       <label class="at-check-label">
         <input class="at-checkbox" type="checkbox" name="enabled" {{if .EditDownloader.Enabled}}checked{{end}}>
         <span class="at-check-text"><span>Enabled</span></span>

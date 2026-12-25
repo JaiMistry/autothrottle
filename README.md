@@ -29,40 +29,41 @@ AutoThrottle slows your download clients while playback is detected on your medi
 
 ## ⭐ Features
 
-- **Live dashboard:** A modern reactive UI with live updates as they occur.
+- **Live dashboard:** Reactive UI with real-time updates as they occur.
 - **Near-real-time detection:** Listens to each server's live feed.
 - **Autoplay-aware:** Back-to-back episodes being played will hold throttling, preventing unnecessary rate changes.
 - **Pause-aware:** A paused stream stays throttled until a 30-minute timeout.
 - **Local playback exemption:** Streams on your own network can be ignored, so only remote connections count.
+- **Audio exemption:** Music, audiobooks and podcasts can be ignored, since they barely use any bandwidth.
 - **Mappings:** Control which media servers throttle which download clients.
 - **Restart/crash-safe:** Rates are reapplied on startup, so nothing stays stuck slow.
 - **Throttle history:** A 7- and 30-day heatmap of when your downloads were held back.
-- **Secure:** All sensitive credentials are securely encrypted and never leaked.
+- **Secure:** Credentials are encrypted with AES-256-GCM and kept out of the logs.
 - **Lightweight:** A single distroless image with a minimal footprint.
-- **Multiple platforms:** [Docker](#docker-compose), [Unraid](https://ca.unraid.net/apps/autothrottle-0xufrs017fz9b0) Community Apps, and as a native [Windows](#windows) service.
+- **Multiple platforms:** Available on [Linux](https://github.com/JaiMistry/autothrottle/releases/latest), [Docker](#docker-compose), [Unraid](https://ca.unraid.net/apps/autothrottle-0xufrs017fz9b0), and as a native [Windows](#windows) service.
 
 <details>
 <summary><strong>How AutoThrottle decides when to throttle</strong></summary>
 
 ### What counts as watching
 
-A stream counts while it is playing, buffering or paused on a media server you've added and mapped to a download client. With the local playback exemption on, streams from your own network don't count, so only the ones using your internet connection do.
+A stream counts while it is playing, buffering or paused on a media server you've added and mapped to a download client. With the local playback exemption on, streams from your own network don't count, so only the ones using your internet connection do. With the audio exemption on, music, audiobooks and podcasts don't count either.
 
 ### How fast it notices
 
-AutoThrottle doesn't poll on a timer. It holds a live connection to each server: Plex's notification socket, and the session feed Jellyfin and Emby push every 1.5 seconds. A press of play reaches it within a second or two. Every 60 seconds it also re-reads each server's full session list, to catch anything the live feed missed.
+AutoThrottle holds a live connection to each server, and playback is detected in near real time. In addition, every 60 seconds it also re-reads each server's full session list, to catch anything the live feed missed.
 
 ### What it changes
 
-While any server mapped to a download client has a stream that counts, that client runs at the throttled rates you gave it. When none does, it goes back to its default rates. A download client is only contacted when that answer changes, so a stream's timecode ticking along costs it nothing.
+While any server mapped to a download client has a stream that counts, that client runs at the assigned throttled rates. When playback has ended, default rates for that client are restored.
 
 ### Pauses
 
-A paused stream stays throttled, since the viewer is usually coming back. But servers keep paused sessions open for hours, and Jellyfin can show a closed player as still playing, so a stream that hasn't moved for 30 minutes stops counting until it moves again. That clock survives a restart of AutoThrottle.
+A paused stream stays throttled, since the viewer is usually coming back. But servers keep paused sessions open for hours, so a stream that hasn't resumed for 30 minutes stops counting until playback is detected again. That clock also survives a restart of AutoThrottle.
 
 ### Between episodes
 
-When a TV episode ends in its closing stretch (the last 5 minutes, or the last tenth for a long one), autoplay's next episode may start a few seconds later. So the throttle holds for 30 seconds instead of lifting, and the Dashboard says it's waiting on the next episode. If the next one starts, nothing changes; if it doesn't, default rates return when the 30 seconds are up. There's no hold after a film, an episode stopped partway, or a show's last episode, because nothing would autoplay after them.
+When a TV episode ends in its closing stretch (the last 5 minutes, or the last tenth for a long one), autoplay's next episode may start a few seconds later. So the throttle holds for 30 seconds instead of lifting, and the Dashboard says it's waiting on the next episode. If the next one starts, nothing changes. If it doesn't, default rates return when the 30 seconds are up. There's no hold after a film, an episode stopped partway, or a show's last episode, because nothing would autoplay after them.
 
 ### When something goes wrong
 
@@ -74,7 +75,7 @@ Disable throttling puts every client back to its default rates straight away and
 
 </details>
 
-## 🧩 Supported versions
+## 🧩 Supported applications
 
 | | Media server | Version |
 |:-:|---|---|
@@ -138,6 +139,7 @@ All are optional.
 | `AUTH_USERNAME` | | Sign-in username from the environment instead of creating an account. Set with `AUTH_PASSWORD`. |
 | `AUTH_PASSWORD` | | Sign-in password from the environment. Set with `AUTH_USERNAME`. |
 | `AUTH_DISABLED` | `false` | Turns off sign-in. Only use this behind a proxy that handles it. |
+| `TRUSTED_PROXIES` | | Your reverse proxy's IP address or range, such as `172.18.0.0/16`. Sign-in attempts are then limited per visitor instead of all sharing the proxy's limit. Separate several with commas. |
 
 ## 🛠️ First-time setup
 

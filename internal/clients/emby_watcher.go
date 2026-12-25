@@ -25,6 +25,8 @@ type EmbyWatcher struct {
 	BaseURL           string
 	APIKey            string
 	SkipLocalPlayback bool
+	// SkipAudioPlayback leaves out music, audiobooks and podcasts.
+	SkipAudioPlayback bool
 
 	flavor embyFlavor
 	events chan SessionEvent
@@ -251,6 +253,9 @@ func (w *EmbyWatcher) activeSet(ctx context.Context, sessions []embySession) map
 			continue
 		}
 		if w.SkipLocalPlayback && embySessionIsLocal(s.RemoteEndPoint) {
+			continue
+		}
+		if w.SkipAudioPlayback && s.NowPlayingItem.isAudio() {
 			continue
 		}
 		if !w.paused.counts(s.ID, s.PlayState.IsPaused, s.position(), now) {

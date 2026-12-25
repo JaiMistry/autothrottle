@@ -8,12 +8,14 @@ import (
 )
 
 const (
-	cookieName      = "autothrottle_session"
-	csrfFormField   = "csrf_token"
-	csrfHeaderName  = "X-CSRF-Token"
-	sessionTTL      = 24 * time.Hour
-	loginRateMax    = 5
-	loginRateWindow = time.Minute
+	cookieName     = "autothrottle_session"
+	csrfFormField  = "csrf_token"
+	csrfHeaderName = "X-CSRF-Token"
+	sessionTTL     = 24 * time.Hour
+	// Failed sign-ins a minute, from one address and from all of them.
+	loginRateMax        = 5
+	loginRateMaxOverall = 50
+	loginRateWindow     = time.Minute
 )
 
 type contextKey string
@@ -114,17 +116,19 @@ type LoginFailure func(w http.ResponseWriter, r *http.Request, status int, messa
 // then back to the page that asked, or the Dashboard.
 func LoginHandler(a *Authenticator, sessions *SessionManager, limiter *LoginLimiter, fail LoginFailure) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if !limiter.Allow() {
+		if !limiter.Allow(r) {
 			fail(w, r, http.StatusTooManyRequests, "Too many attempts. Wait a moment and try again.")
 			return
 		}
 		username := r.FormValue("username")
 		password := r.FormValue("password")
 		if username == "" || password == "" {
+			limiter.Failed(r)
 			fail(w, r, http.StatusUnauthorized, "Enter a username and password.")
 			return
 		}
 		if !a.Verify(username, password) {
+			limiter.Failed(r)
 			// Generic: naming the wrong half would confirm a username.
 			fail(w, r, http.StatusUnauthorized, "Invalid username or password.")
 			return

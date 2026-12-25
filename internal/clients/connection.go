@@ -8,6 +8,9 @@ import (
 // ConnectionState is one watcher's live connection health.
 type ConnectionState struct {
 	Connected bool
+	// Unreachable: the periodic session re-reads fail too, so nothing at
+	// all is getting through. Set by the watcher manager, not the watcher.
+	Unreachable bool
 }
 
 // connectionTracker is embedded in each watcher and written only by its

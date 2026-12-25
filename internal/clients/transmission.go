@@ -76,11 +76,13 @@ func (Transmission) Inspect(ctx context.Context, baseURL, username, password str
 		got.AltDown == nil || got.AltUp == nil || got.AltEnabled == nil || got.AltTimeEnabled == nil {
 		return ClientState{}, fmt.Errorf("decoding session: Transmission didn't report its speed limits")
 	}
+	// Back from Transmission's kB, so a limit AutoThrottle set reads as the
+	// one it asked for.
 	limit := func(value float64, enabled bool) int64 {
 		if !enabled {
 			return 0
 		}
-		return int64(math.Round(value))
+		return int64(math.Round(value * 1000 / 1024))
 	}
 	state := ClientState{
 		Normal:        Limits{DownloadKBps: limit(*got.Down, *got.DownEnabled), UploadKBps: limit(*got.Up, *got.UpEnabled)},
@@ -97,14 +99,14 @@ func (Transmission) Inspect(ctx context.Context, baseURL, username, password str
 // speed has no on/off per direction: 0 there is unlimited.
 func (Transmission) Apply(ctx context.Context, baseURL, username, password string, want Desired) error {
 	args := map[string]any{
-		"speed-limit-down":         want.Normal.DownloadKBps,
+		"speed-limit-down":         transmissionRate(want.Normal.DownloadKBps),
 		"speed-limit-down-enabled": want.Normal.DownloadKBps > 0,
-		"speed-limit-up":           want.Normal.UploadKBps,
+		"speed-limit-up":           transmissionRate(want.Normal.UploadKBps),
 		"speed-limit-up-enabled":   want.Normal.UploadKBps > 0,
 	}
 	if want.Alternative != nil {
-		args["alt-speed-down"] = want.Alternative.DownloadKBps
-		args["alt-speed-up"] = want.Alternative.UploadKBps
+		args["alt-speed-down"] = transmissionRate(want.Alternative.DownloadKBps)
+		args["alt-speed-up"] = transmissionRate(want.Alternative.UploadKBps)
 	}
 	if want.AlternativeOn != nil {
 		args["alt-speed-enabled"] = *want.AlternativeOn
@@ -123,6 +125,13 @@ func (Transmission) ClearConflicts(ctx context.Context, baseURL, username, passw
 		return fmt.Errorf("turning off the alternative speed schedule: %w", err)
 	}
 	return nil
+}
+
+// transmissionRate converts a rate in KB/s as AutoThrottle counts them,
+// 1,024 bytes as qBittorrent and Deluge do, to Transmission's kB/s of
+// 1,000 bytes (its session-get "speed-bytes"), rounded to the nearest.
+func transmissionRate(kbps int64) int64 {
+	return (kbps*1024 + 500) / 1000
 }
 
 // transmissionCall performs one RPC, completing the session-id

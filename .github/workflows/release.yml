@@ -17,8 +17,9 @@ name: Release
 #
 # A release started from the Actions tab by the repository's owner is
 # created with their RELEASE_TOKEN, so it shows as theirs rather than the
-# bot's; automatic ones stay the bot's. Without the secret, the bot's
-# token is used.
+# bot's; automatic ones stay the bot's. A scheduled run names the owner
+# as its actor too (whoever last edited the schedule), so it is told
+# apart by its event. Without the secret, the bot's token is used.
 #
 # A pull request that changes how releases are built gets a dry run:
 # everything up to publishing, so a broken release is caught before it
@@ -33,10 +34,6 @@ on:
         default: patch
       notes:
         description: Summary to put above the generated notes (optional)
-        type: string
-        required: false
-      security:
-        description: IDs of the vulnerabilities this release fixes, for its Security notes (the weekly scan sets them)
         type: string
         required: false
   schedule:
@@ -56,6 +53,7 @@ permissions:
   contents: write # to create the GitHub release and its tag
   packages: write
   actions: write # to start the scan of what was released
+  issues: write # to say why a monthly release is waiting
 
 # Releases queue behind each other; a dry run only replaces an older one
 # for the same pull request.
@@ -75,8 +73,9 @@ jobs:
       stable: ${{ steps.version.outputs.stable }}
       sha: ${{ steps.changelog.outputs.sha }}
       date: ${{ steps.changelog.outputs.date }}
+      security: ${{ steps.closed.outputs.security }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0 # the tags, to find the last release
 
@@ -149,6 +148,47 @@ jobs:
           fi
           stable=true
           case "$tag" in *-*) stable=false ;; esac
+
+          # Semantic Versioning: what's written under Unreleased sets the
+          # smallest release allowed (release_notes.py level), so a feature
+          # never goes out as a patch. The monthly release waits and opens
+          # an issue saying why. One started by hand, or by a pushed tag,
+          # is refused.
+          need=$(python3 .github/scripts/release_notes.py level)
+          bump="major"
+          if [ -n "$last" ]; then
+            IFS=. read -r from_major from_minor _ <<< "${last#v}"
+            IFS=. read -r to_major to_minor _ <<< "${tag#v}"
+            if [ "$to_major" != "$from_major" ]; then bump="major"
+            elif [ "${to_minor%%-*}" != "$from_minor" ]; then bump="minor"
+            else bump="patch"; fi
+          fi
+          rank() { case "$1" in patch) echo 0 ;; minor) echo 1 ;; *) echo 2 ;; esac; }
+          if [ "$release" = true ] && [ "$(rank "$bump")" -lt "$(rank "$need")" ]; then
+            why="What's written under Unreleased needs a $need release, but this would be $tag, a $bump release."
+            case "$GITHUB_EVENT_NAME" in
+              schedule)
+                echo "::warning::$why No release this month."
+                title="A release is waiting for your call"
+                body="$why So the monthly release didn't go out. Start one by hand with bump set to $need: $GITHUB_SERVER_URL/$GH_REPO/actions/workflows/release.yml"
+                open=$(gh issue list --state open --search "in:title \"$title\"" --json number,title \
+                  --jq ".[] | select(.title == \"$title\") | .number" | head -n1)
+                if [ -n "$open" ]; then
+                  gh issue comment "$open" --body "$body"
+                else
+                  gh issue create --title "$title" --body "$body"
+                fi
+                release=false
+                ;;
+              pull_request)
+                echo "::warning::$why (a dry run: nothing is published either way)"
+                ;;
+              *)
+                echo "::error::$why Start it again with bump set to $need."
+                exit 1
+                ;;
+            esac
+          fi
           [ "$release" = true ] && echo "Releasing $tag"
           [ "$GITHUB_EVENT_NAME" = pull_request ] && echo "(a dry run: nothing is published)"
           {
@@ -157,6 +197,126 @@ jobs:
             echo "prev=$last"
             echo "stable=$stable"
           } >> "$GITHUB_OUTPUT"
+
+      # What this release closes: the previous release and this build,
+      # scanned the way the weekly scan does it, and each vulnerability found
+      # in the first but not the second gets a Security line in the notes.
+      # Only a vulnerability the previous release had can be closed, so when
+      # it has none (the weekly scan keeps it that way) this build isn't
+      # built or scanned at all. A scan that breaks never holds the release
+      # back: it goes out without those lines, with a warning.
+      - uses: actions/setup-go@v7
+        if: steps.version.outputs.release == 'true' && steps.version.outputs.prev != ''
+        with:
+          go-version: "1.27.5"
+          cache: false
+
+      - name: govulncheck, the previous release
+        id: govulncheck-previous
+        if: steps.version.outputs.release == 'true' && steps.version.outputs.prev != ''
+        continue-on-error: true
+        env:
+          PREV: ${{ steps.version.outputs.prev }}
+        run: |
+          # Docker's tags have no v: v1.2.1 is jaimistry/autothrottle:1.2.1.
+          previous="jaimistry/autothrottle:${PREV#v}"
+          echo "image=$previous" >> "$GITHUB_OUTPUT"
+          docker pull -q "$previous"
+          id=$(docker create "$previous")
+          docker cp "$id:/autothrottle" ./autothrottle-previous
+          docker rm "$id" >/dev/null
+          go install golang.org/x/vuln/cmd/govulncheck@latest
+          status=0
+          govulncheck -mode=binary ./autothrottle-previous > govulncheck-previous.txt || status=$?
+          case "$status" in 0|3) ;; *) cat govulncheck-previous.txt; exit "$status" ;; esac
+
+      - name: Trivy, the previous release
+        id: trivy-previous
+        if: steps.govulncheck-previous.outcome == 'success'
+        continue-on-error: true
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: ${{ steps.govulncheck-previous.outputs.image }}
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+          exit-code: "1"
+          output: trivy-previous.txt
+
+      # Trivy fails both for findings and for breaking: only a report tells
+      # them apart.
+      - name: Anything to close
+        id: previous
+        if: steps.version.outputs.release == 'true' && steps.version.outputs.prev != ''
+        env:
+          PREV: ${{ steps.version.outputs.prev }}
+          GOVULNCHECK: ${{ steps.govulncheck-previous.outcome }}
+          TRIVY: ${{ steps.trivy-previous.outcome }}
+        run: |
+          if [ "$GOVULNCHECK" != success ] || [ "$TRIVY" = skipped ] || { [ "$TRIVY" = failure ] && [ ! -s trivy-previous.txt ]; }; then
+            echo "::warning::Couldn't scan $PREV (see its steps), so this release's notes list no vulnerabilities it closes."
+            echo "state=broken" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          found=$(.github/scripts/vulnerability_ids.sh govulncheck-previous.txt trivy-previous.txt | paste -sd' ' -)
+          echo "In $PREV: ${found:-nothing}"
+          echo "state=$([ -n "$found" ] && echo findings || echo clean)" >> "$GITHUB_OUTPUT"
+
+      - uses: docker/setup-buildx-action@v4
+        if: steps.previous.outputs.state == 'findings'
+
+      - name: Build this release for the scan
+        id: build
+        if: steps.previous.outputs.state == 'findings'
+        continue-on-error: true
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          load: true
+          tags: autothrottle:next
+          cache-from: type=gha,scope=release
+
+      - name: govulncheck, this release
+        id: govulncheck-next
+        if: steps.build.outcome == 'success'
+        continue-on-error: true
+        run: |
+          id=$(docker create autothrottle:next)
+          docker cp "$id:/autothrottle" ./autothrottle-next
+          docker rm "$id" >/dev/null
+          status=0
+          govulncheck -mode=binary ./autothrottle-next > govulncheck-next.txt || status=$?
+          case "$status" in 0|3) ;; *) cat govulncheck-next.txt; exit "$status" ;; esac
+
+      - name: Trivy, this release
+        id: trivy-next
+        if: steps.govulncheck-next.outcome == 'success'
+        continue-on-error: true
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: autothrottle:next
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+          exit-code: "1"
+          output: trivy-next.txt
+
+      - name: Vulnerabilities this release closes
+        id: closed
+        if: steps.previous.outputs.state == 'findings'
+        env:
+          PREV: ${{ steps.version.outputs.prev }}
+          BUILD: ${{ steps.build.outcome }}
+          GOVULNCHECK: ${{ steps.govulncheck-next.outcome }}
+          TRIVY: ${{ steps.trivy-next.outcome }}
+        run: |
+          if [ "$BUILD" != success ] || [ "$GOVULNCHECK" != success ] || [ "$TRIVY" = skipped ] ||
+              { [ "$TRIVY" = failure ] && [ ! -s trivy-next.txt ]; }; then
+            echo "::warning::Couldn't scan this release (see its steps), so its notes list no vulnerabilities it closes."
+            exit 0
+          fi
+          closed=$(comm -23 <(.github/scripts/vulnerability_ids.sh govulncheck-previous.txt trivy-previous.txt) \
+            <(.github/scripts/vulnerability_ids.sh govulncheck-next.txt trivy-next.txt) | paste -sd' ' -)
+          echo "Found in $PREV but not in this release: ${closed:-none}"
+          echo "security=$closed" >> "$GITHUB_OUTPUT"
 
       # The Unreleased entries move under the version in a commit on main,
       # and that commit is the release. A second attempt at the same
@@ -172,7 +332,7 @@ jobs:
           PREV: ${{ steps.version.outputs.prev }}
           TAG: ${{ steps.version.outputs.tag }}
           SUMMARY: ${{ inputs.notes }}
-          SECURITY: ${{ inputs.security }}
+          SECURITY: ${{ steps.closed.outputs.security }}
         run: |
           sha="$GITHUB_SHA"
           case "$GITHUB_EVENT_NAME" in schedule|workflow_dispatch)
@@ -228,17 +388,17 @@ jobs:
       # signing in to the registries.
       SIGN_IN: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ needs.plan.outputs.sha }}
           fetch-depth: 0 # the history, for the notes
 
-      - uses: docker/setup-buildx-action@v3
+      - uses: docker/setup-buildx-action@v4
 
       # About reads these back out of the binary. Without them a released
       # image cannot say which commit it came from.
       - name: Build for the smoke test
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v7
         with:
           context: .
           load: true
@@ -267,7 +427,7 @@ jobs:
 
       - name: Log in to GHCR
         if: env.SIGN_IN == 'true'
-        uses: docker/login-action@v3
+        uses: docker/login-action@v4
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -275,14 +435,14 @@ jobs:
 
       - name: Log in to Docker Hub
         if: env.SIGN_IN == 'true'
-        uses: docker/login-action@v3
+        uses: docker/login-action@v4
         with:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
 
       - name: Metadata
         id: meta
-        uses: docker/metadata-action@v5
+        uses: docker/metadata-action@v6
         with:
           images: |
             ghcr.io/jaimistry/autothrottle
@@ -299,7 +459,7 @@ jobs:
 
       # A dry run builds both architectures and stops short of pushing.
       - name: Build and push
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v7
         with:
           context: .
           push: ${{ env.DRY_RUN != 'true' }}
@@ -319,7 +479,7 @@ jobs:
           PREV: ${{ needs.plan.outputs.prev }}
           TAG: ${{ needs.plan.outputs.tag }}
           SUMMARY: ${{ inputs.notes }}
-          SECURITY: ${{ inputs.security }}
+          SECURITY: ${{ needs.plan.outputs.security }}
         run: |
           if ! python3 .github/scripts/release_notes.py section "$TAG" > notes.md 2>/dev/null; then
             # A dry run or a pushed tag: nothing was committed for it.
@@ -342,11 +502,15 @@ jobs:
           for arch in amd64 arm64; do
             docker pull -q --platform "linux/$arch" "ghcr.io/jaimistry/autothrottle:$version"
             docker tag "ghcr.io/jaimistry/autothrottle:$version" "jaimistry/autothrottle:$version"
-            docker save "jaimistry/autothrottle:$version" | gzip -9 > "autothrottle-$TAG-linux-$arch.tar.gz"
+            # --platform: the runner keeps every architecture pulled under
+            # one name, and a plain save writes them all, labelled as the
+            # runner's own (v1.1.3 and v1.2.0's arm64 files loaded amd64).
+            docker save --platform "linux/$arch" "jaimistry/autothrottle:$version" | gzip -9 > "autothrottle-$TAG-linux-$arch.tar.gz"
+            python3 .github/scripts/check_archive.py "autothrottle-$TAG-linux-$arch.tar.gz" "$arch"
           done
 
       - name: Fetch the Windows installer
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: windows-installer
 
@@ -356,7 +520,7 @@ jobs:
       - name: Create the GitHub release
         if: env.DRY_RUN != 'true'
         env:
-          GH_TOKEN: ${{ github.triggering_actor == github.repository_owner && secrets.RELEASE_TOKEN || github.token }}
+          GH_TOKEN: ${{ github.event_name != 'schedule' && github.triggering_actor == github.repository_owner && secrets.RELEASE_TOKEN || github.token }}
           TAG: ${{ needs.plan.outputs.tag }}
           SHA: ${{ needs.plan.outputs.sha }}
           STABLE: ${{ needs.plan.outputs.stable }}
@@ -391,3 +555,18 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: gh workflow run scan.yml --ref main
+
+  # GitHub sends the failure hook nothing for a run its own token started,
+  # as the Scan starts a security release, so this reports the failure itself.
+  report-failure:
+    needs: [plan, windows, publish, docker-hub-description, scan]
+    if: failure() && github.event_name == 'workflow_dispatch' && github.triggering_actor == 'github-actions[bot]'
+    uses: ./.github/workflows/failure-hook.yml
+    with:
+      run_url: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+      run_id: ${{ github.run_id }}
+      workflow: ${{ github.workflow }}
+      event: ${{ github.event_name }}
+      branch: ${{ github.ref_name }}
+      sha: ${{ github.sha }}
+    secrets: inherit

@@ -152,6 +152,12 @@ func (s *Server) buildDashboardData(r *http.Request) (dashboardData, error) {
 		default:
 			conn, known := s.watchers.Connection(ms.ID)
 			switch {
+			case sessions > 0 && known && !conn.Connected && conn.Unreachable:
+				// Neither the feed nor the re-reads get through: the
+				// throttle holds on what was last seen playing.
+				row.State = "unreachable"
+				row.Detail = "Unreachable. Holding the throttle from the last playback seen."
+				unreachable = append(unreachable, unreachableView{ms.Name, "Media server"})
 			case sessions > 0:
 				// Playback wins over a dropped socket: the reconciliation
 				// poll still finds sessions over REST.

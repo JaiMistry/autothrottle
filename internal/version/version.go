@@ -3,6 +3,7 @@ package version
 
 import (
 	"os"
+	"path/filepath"
 	"runtime"
 	"runtime/debug"
 	"strings"
@@ -64,19 +65,21 @@ type Build struct {
 	Go      string
 	OS      string
 	Arch    string
-	Docker  bool
+	// Container is the engine this runs in, "docker" or "podman", or
+	// "" outside one.
+	Container string
 }
 
 // Current reads the build's identity: the link-time stamp (Docker
 // builds), else the VCS metadata the toolchain embeds (plain go build).
 func Current() Build {
 	b := Build{
-		Version: Version,
-		Commit:  shortCommit(Commit),
-		Go:      runtime.Version(),
-		OS:      runtime.GOOS,
-		Arch:    runtime.GOARCH,
-		Docker:  inDocker(),
+		Version:   Version,
+		Commit:    shortCommit(Commit),
+		Go:        runtime.Version(),
+		OS:        runtime.GOOS,
+		Arch:      runtime.GOARCH,
+		Container: container("/"),
 	}
 	if BuildDate != "" {
 		if t, err := time.Parse(time.RFC3339, BuildDate); err == nil {
@@ -117,11 +120,17 @@ func shortCommit(rev string) string {
 	return rev
 }
 
-// inDocker reports whether this runs in a container, from the marker
-// file Docker writes. A display hint only.
-func inDocker() bool {
-	if _, err := os.Stat("/.dockerenv"); err == nil {
-		return true
+// container names the engine this runs in, from the marker file each
+// writes at the root it gives a container: Docker's .dockerenv, Podman's
+// run/.containerenv. A display hint only.
+func container(root string) string {
+	for _, engine := range []struct{ name, marker string }{
+		{"docker", ".dockerenv"},
+		{"podman", "run/.containerenv"},
+	} {
+		if _, err := os.Stat(filepath.Join(root, engine.marker)); err == nil {
+			return engine.name
+		}
 	}
-	return false
+	return ""
 }

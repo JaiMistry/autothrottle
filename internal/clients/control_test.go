@@ -3,6 +3,7 @@ package clients
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -171,9 +172,10 @@ func TestQBittorrentCapsHugeLimits(t *testing.T) {
 }
 
 func TestTransmissionInspect(t *testing.T) {
-	// 4.1.0 sent the speed limits as decimals.
-	_, srv := newTransmissionStub(t, `{"speed-limit-down":500.0,"speed-limit-down-enabled":true,
-		"speed-limit-up":100,"speed-limit-up-enabled":false,"alt-speed-down":50,"alt-speed-up":20,
+	// 4.1.0 sent the speed limits as decimals. They're in kB of 1,000
+	// bytes, so 512 is AutoThrottle's 500.
+	_, srv := newTransmissionStub(t, `{"speed-limit-down":512.0,"speed-limit-down-enabled":true,
+		"speed-limit-up":100,"speed-limit-up-enabled":false,"alt-speed-down":51,"alt-speed-up":20,
 		"alt-speed-enabled":true,"alt-speed-time-enabled":true}`)
 	got, err := Transmission{}.Inspect(context.Background(), srv.URL, "", "")
 	if err != nil {
@@ -203,7 +205,7 @@ func TestTransmissionApplyAndClear(t *testing.T) {
 		t.Fatal(err)
 	}
 	args := stub.requests[len(stub.requests)-1].Arguments.(map[string]any)
-	if args["alt-speed-down"] != float64(100) || args["alt-speed-up"] != float64(0) || args["alt-speed-enabled"] != true || args["speed-limit-down"] != float64(900) {
+	if args["alt-speed-down"] != float64(102) || args["alt-speed-up"] != float64(0) || args["alt-speed-enabled"] != true || args["speed-limit-down"] != float64(922) {
 		t.Errorf("session-set = %v", args)
 	}
 
@@ -267,6 +269,24 @@ func TestEveryDownloaderTypeIsAController(t *testing.T) {
 	for _, dlType := range []string{"qbittorrent", "transmission", "deluge"} {
 		if ControllerFor(dlType) == nil {
 			t.Errorf("ControllerFor(%q) = nil", dlType)
+		}
+	}
+}
+
+// Every limit set reads back as itself, or the read-back would take
+// AutoThrottle's own limits for someone else's change, minute after minute.
+func TestTransmissionLimitsReadBackAsSet(t *testing.T) {
+	for _, kbps := range []int64{1, 2, 20, 21, 500, 900, 3750, 85000, 1234567} {
+		_, srv := newTransmissionStub(t, fmt.Sprintf(`{"speed-limit-down":%d,"speed-limit-down-enabled":true,
+			"speed-limit-up":0,"speed-limit-up-enabled":false,"alt-speed-down":%[1]d,"alt-speed-up":0,
+			"alt-speed-enabled":false,"alt-speed-time-enabled":false}`, transmissionRate(kbps)))
+		got, err := Transmission{}.Inspect(context.Background(), srv.URL, "", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := Desired{Normal: Limits{DownloadKBps: kbps}, Alternative: &Limits{DownloadKBps: kbps}}
+		if !want.Matches(got) {
+			t.Errorf("%d KB/s read back as %+v", kbps, got)
 		}
 	}
 }

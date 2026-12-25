@@ -174,7 +174,7 @@ func (s *Scheduler) inspectOne(ctx context.Context, dl db.Downloader, managed bo
 		}
 	}
 	if drifted {
-		s.putBack(ctx, dl, *applied.desired)
+		s.putBack(ctx, dl, applied)
 	}
 }
 
@@ -193,15 +193,24 @@ func conflictFor(dl db.Downloader, state clients.ClientState, managed bool) stri
 }
 
 // putBack re-applies what a managed downloader was last given, after
-// something outside AutoThrottle changed it.
-func (s *Scheduler) putBack(ctx context.Context, dl db.Downloader, want clients.Desired) {
-	controller := s.controllerFor(dl.Type)
-	username, password, err := credential.Decrypt(s.encryptionKey, dl.CredentialEncrypted.String)
-	if controller == nil || err != nil {
+// something outside AutoThrottle changed it. It takes a turn like any
+// resolve, and leaves it alone if one has applied something since.
+func (s *Scheduler) putBack(ctx context.Context, dl db.Downloader, seen appliedState) {
+	select {
+	case s.turn <- struct{}{}:
+		defer func() { <-s.turn }()
+	case <-ctx.Done():
 		return
 	}
-	if err := controller.Apply(ctx, dl.URL, username, password, want); err != nil {
-		slog.Warn("scheduler: putting a downloader's limits back", "downloader_id", dl.ID, "error", clients.Redact(err))
+	s.mu.Lock()
+	current, ok := s.applied[dl.ID]
+	stale := s.exiting || !ok || current.failure != "" || !current.at.Equal(seen.at) || !sameDesired(current.desired, seen.desired)
+	s.mu.Unlock()
+	if stale {
+		return
+	}
+	if err := s.send(ctx, dl, seen.desired.Normal, seen.desired); err != nil {
+		slog.Warn("scheduler: putting a downloader's limits back", "downloader_id", dl.ID, "error", err)
 		return
 	}
 	s.mu.Lock()

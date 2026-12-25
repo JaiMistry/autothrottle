@@ -1,34 +1,59 @@
 name: E2E suite
 
 # One media server's run of the end-to-end suite, called by the E2E
-# workflow for the pinned versions and for the newest.
+# workflow for the pinned versions and for the latest.
 on:
   workflow_call:
     inputs:
       media:
         type: string
         required: true
-      newest:
-        description: Each server's newest release instead of the pinned one
+      latest:
+        description: Each server's latest release instead of the pinned one
         type: boolean
         default: false
 
 permissions:
   contents: read
+  packages: read
 
 jobs:
   e2e:
+    name: ${{ inputs.latest && 'Latest' || 'Pinned' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    env:
+      HAS_PULL_TOKEN: ${{ secrets.DOCKERHUB_PULL_TOKEN != '' }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
+
+      # Signed in, a registry counts these pulls against the account rather
+      # than the runner's shared address, whose anonymous pulls get refused.
+      # Neither sign-in can push: the GitHub token only reads packages here,
+      # and the Docker Hub token only reads public images. A failed sign-in
+      # (or none, as in a fork's pull request) falls back to pulling
+      # anonymously.
+      - name: Sign in to ghcr.io
+        continue-on-error: true
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Sign in to Docker Hub
+        if: env.HAS_PULL_TOKEN == 'true'
+        continue-on-error: true
+        uses: docker/login-action@v4
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_PULL_TOKEN }}
 
       # Built with the Actions cache: a run with no code changes since the
       # last reuses the whole image, and any other reuses everything
       # before the compile (the CSS build and the Go modules).
-      - uses: docker/setup-buildx-action@v3
+      - uses: docker/setup-buildx-action@v4
       - name: Build AutoThrottle
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v7
         with:
           context: .
           load: true
@@ -39,13 +64,13 @@ jobs:
       # The runner already has Chrome and Node, so the scenario drives
       # those rather than pulling the 1 GB Puppeteer image.
       - name: Install puppeteer-core
-        run: npm install --prefix test/e2e --no-save --no-package-lock puppeteer-core@25.14.0
+        run: npm install --prefix test/e2e --no-save --no-package-lock puppeteer-core@25.19.0
 
       - name: Run the end-to-end suite
         run: test/e2e/run.sh
         env:
           MEDIA: ${{ inputs.media }}
-          E2E_NEWEST: ${{ inputs.newest && '1' || '' }}
+          E2E_LATEST: ${{ inputs.latest && '1' || '' }}
           AT_IMAGE: autothrottle-e2e:ci
           E2E_BROWSER: host
           PUPPETEER_EXECUTABLE_PATH: /usr/bin/google-chrome
@@ -54,33 +79,76 @@ jobs:
           PLEX_E2E_TOKEN: ${{ secrets.PLEX_E2E_TOKEN }}
           PLEX_E2E_CLIENT_ID: ${{ secrets.PLEX_E2E_CLIENT_ID }}
 
-      # Which releases "newest" meant tonight, for the summary and for the
-      # issue a failure opens.
+      # Which releases "latest" meant tonight, for the summary and for the
+      # issue a failure opens. Each row is "<group>\t<table row>": group 1
+      # the media server, 2 a download client, so the report can merge every
+      # job's rows into one table per group.
       - name: Record the versions
-        if: always() && inputs.newest
+        if: always() && inputs.latest
         env:
           MEDIA: ${{ inputs.media }}
+          # This job's outcome so far: the test is done by now.
+          STATUS: ${{ job.status }}
         run: |
-          media=$(grep -A1 "^  $MEDIA:" test/e2e/compose.newest.yml | sed -n 's/.*image: //p')
+          case "$STATUS" in
+            success) result="✅ Passed" ;;
+            failure) result="❌ Failed" ;;
+            *) result="⚠️ Didn't finish" ;;
+          esac
+          media=$(grep -A1 "^  $MEDIA:" test/e2e/compose.latest.yml | sed -n 's/.*image: //p')
           {
             for image in "$media" \
                 ghcr.io/linuxserver/qbittorrent:latest ghcr.io/linuxserver/transmission:latest \
                 ghcr.io/linuxserver/deluge:latest; do
+              case "$image" in
+                "$media") group=1 app=${MEDIA^} ;;
+                *qbittorrent*) group=2 app=qBittorrent ;;
+                *transmission*) group=2 app=Transmission ;;
+                *deluge*) group=2 app=Deluge ;;
+              esac
               version=$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.version"}}' "$image" 2>/dev/null || true)
               # The media server's own answer during setup: Emby's image
               # carries no version label.
               if [ "$image" = "$media" ] && [ -s test/e2e/.state/media-version ]; then
                 version=$(cat test/e2e/.state/media-version)
               fi
-              digest=$(docker image inspect --format '{{index .RepoDigests 0}}' "$image" 2>/dev/null | sed 's/.*@sha256:\(.\{12\}\).*/\1/' || true)
-              echo "- \`$image\`: ${version:-unknown version} (${digest:-not pulled})"
+              # The linux/amd64 image the runner ran, picked from the
+              # multi-platform index it was pulled by (an image published
+              # for one platform is its own digest), linked to its page on
+              # Docker Hub. linuxserver's GHCR images have no page by digest,
+              # but their Docker Hub copies carry the same digests.
+              ref=$(docker image inspect --format '{{index .RepoDigests 0}}' "$image" 2>/dev/null || true)
+              if [ -n "$ref" ]; then
+                digest=$(docker buildx imagetools inspect --raw "$ref" | python3 -c '
+          import json, sys
+          index = json.load(sys.stdin)
+          for entry in index.get("manifests", []):
+              platform = entry.get("platform", {})
+              if platform.get("os") == "linux" and platform.get("architecture") == "amd64":
+                  print(entry["digest"])
+                  break
+          else:
+              print(sys.argv[1].split("@", 1)[1])
+          ' "$ref")
+                repo=${image%:*}; repo=${repo#ghcr.io/}; hex=${digest#sha256:}
+                digest="[${hex:0:12}](https://hub.docker.com/layers/$repo/${image##*:}/images/sha256-$hex)"
+              else
+                digest="not pulled"
+              fi
+              # The media server's row says how its job went. Every job runs
+              # every download client, so theirs don't.
+              [ "$group" = 1 ] && app="$app | $result"
+              printf "%s\t| %s | %s | \`%s\` | %s |\n" "$group" "$app" "${version:-unknown}" "$image" "$digest"
             done
           } > "versions-$MEDIA.md"
-          cat "versions-$MEDIA.md" >> "$GITHUB_STEP_SUMMARY"
+          sort -t$'\t' -k1,1 -k2,2f "versions-$MEDIA.md" | awk -F'\t' '
+            function table(title, columns) { printf "%s%s\n\n| %s |\n|%s\n", (NR > 1 ? "\n" : ""), title, columns, (columns ~ /Result/ ? "---|---|---|---|---|" : "---|---|---|---|") }
+            $1 != group { group = $1; if (group == 1) table("Media servers", "Application | Result | Version | Image | Digest"); else table("Download clients", "Application | Version | Image | Digest") }
+            { print $2 }' >> "$GITHUB_STEP_SUMMARY"
 
       - name: Keep the versions
-        if: always() && inputs.newest
-        uses: actions/upload-artifact@v4
+        if: always() && inputs.latest
+        uses: actions/upload-artifact@v7
         with:
           name: versions-${{ inputs.media }}
           path: versions-${{ inputs.media }}.md
@@ -88,8 +156,8 @@ jobs:
 
       - name: Keep the failure screenshot
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
-          name: e2e-failure-${{ inputs.media }}${{ inputs.newest && '-newest' || '' }}
+          name: e2e-failure-${{ inputs.media }}${{ inputs.latest && '-latest' || '' }}
           path: test/e2e/.state/failure.png
           if-no-files-found: ignore

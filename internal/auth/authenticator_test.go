@@ -37,6 +37,20 @@ func load(t *testing.T, disabled, user, pass string, store *accountMem) (*Authen
 	return Load(store)
 }
 
+// A proxy list that doesn't read stops startup, rather than leaving every
+// visitor behind the proxy on one shared limit without saying so.
+func TestLoadRefusesAnUnreadableProxyList(t *testing.T) {
+	t.Setenv("TRUSTED_PROXIES", "traefik")
+	if _, err := load(t, "", "", "", &accountMem{}); err == nil {
+		t.Fatal("TRUSTED_PROXIES=traefik was accepted")
+	}
+	t.Setenv("TRUSTED_PROXIES", "172.18.0.0/16")
+	a, err := load(t, "", "", "", &accountMem{})
+	if err != nil || len(a.TrustedProxies()) != 1 {
+		t.Fatalf("a range: %v, %v", a, err)
+	}
+}
+
 func TestModes(t *testing.T) {
 	cases := []struct {
 		name, disabled, user, pass string

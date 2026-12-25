@@ -1,13 +1,16 @@
 package web
 
 import (
+	"context"
 	"database/sql"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/JaiMistry/autothrottle/internal/clients"
 	"github.com/JaiMistry/autothrottle/internal/crypto"
@@ -59,7 +62,7 @@ func TestEveryConnectionDot(t *testing.T) {
 
 func TestAuthSummary(t *testing.T) {
 	disabled := newAppWith(t, map[string]string{"AUTH_DISABLED": "true"})
-	expectBody(t, disabled.get("/configuration?tab=about"), "anyone who can reach this app is signed in")
+	expectBody(t, disabled.get("/configuration?tab=about"), `<span data-tone="critical">disabled</span>`)
 
 	app := newAppWith(t, nil)
 	app.post("/setup", app.setupForm("owner", "a-long-enough-password"))
@@ -196,7 +199,7 @@ func TestDownloaderCredentialChoices(t *testing.T) {
 	dls, _ := app.db.ListDownloaders()
 
 	form = url.Values{"id": {fmt.Sprint(dls[0].ID)}, "name": {"qBit"}, "type": {"qbittorrent"}, "url": {app.qbit.URL},
-		"clear_credentials": {"on"}, "default_download_limit": {"-5"}, "default_upload_limit": {"lots"}}
+		"clear_credentials": {"on"}, "default_download_limit": {""}, "default_upload_limit": {"0"}}
 	expectRedirect(t, app.post("/configuration/downloaders", form), "/configuration?tab=connections")
 	got, _ := app.db.GetDownloader(dls[0].ID)
 	if got.CredentialEncrypted.Valid || got.DefaultDownloadLimit != 0 || got.DefaultUploadLimit != 0 {
@@ -250,4 +253,29 @@ func (a *testApp) decrypt(sealed string) string {
 		a.t.Fatal(err)
 	}
 	return token
+}
+
+// A connection test that takes longer than the server's write timeout
+// still gets its answer to the browser.
+func TestASlowConnectionTestStillAnswers(t *testing.T) {
+	app := newApp(t)
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		app.srv.probe(w, r, probeDownloader, "http://slow.lan", "Connected", func(context.Context) error {
+			time.Sleep(300 * time.Millisecond)
+			return nil
+		})
+	}))
+	srv.Config.WriteTimeout = 100 * time.Millisecond
+	srv.Start()
+	defer srv.Close()
+
+	res, err := http.Get(srv.URL)
+	if err != nil {
+		t.Fatalf("the answer was cut off: %v", err)
+	}
+	defer func() { _ = res.Body.Close() }()
+	body, err := io.ReadAll(res.Body)
+	if err != nil || !strings.Contains(string(body), "Connected") {
+		t.Errorf("body %q, err %v", body, err)
+	}
 }

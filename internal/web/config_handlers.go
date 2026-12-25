@@ -22,10 +22,14 @@ import (
 
 const testConnectionTimeout = 10 * time.Second
 
+// probeWriteMargin is the time left to write a test's answer once it's done.
+const probeWriteMargin = 5 * time.Second
+
 type mediaServerView struct {
 	ID                int64
 	Name, Type, URL   string
 	SkipLocalPlayback bool
+	SkipAudioPlayback bool
 	Enabled           bool
 	HasCredential     bool
 	Sessions          int
@@ -90,7 +94,7 @@ func (s *Server) downloaderDot(dl db.Downloader) statusDot {
 func (s *Server) authSummary() string {
 	switch s.auth.Mode() {
 	case auth.ModeDisabled:
-		return "disabled · anyone who can reach this app is signed in"
+		return "disabled"
 	case auth.ModeEnvironment:
 		return "signed in as " + s.auth.Username() + " · credentials from the environment"
 	default:
@@ -108,6 +112,7 @@ type configPageData struct {
 	MediaServers      []mediaServerView
 	Downloaders       []downloaderView
 	AuthSummary       string
+	AuthTone          string // critical while sign-in is off
 	AuthNote          string
 	Update            updateView
 	MappingOn         map[string]bool
@@ -129,6 +134,7 @@ func toMediaServerView(ms db.MediaServer) mediaServerView {
 		Type:              ms.Type,
 		URL:               ms.URL,
 		SkipLocalPlayback: ms.SkipLocalPlayback,
+		SkipAudioPlayback: ms.SkipAudioPlayback,
 		Enabled:           ms.Enabled,
 		HasCredential:     ms.CredentialEncrypted != "",
 	}
@@ -197,6 +203,7 @@ func (s *Server) buildConfigPageData(r *http.Request, tab string) (configPageDat
 		About:        s.aboutView(),
 		Uptime:       uptimeSince(s.startedAt),
 		AuthSummary:  s.authSummary(),
+		AuthTone:     tone(s.auth.Mode() == auth.ModeDisabled, "critical", ""),
 		AuthNote:     authNote(runtime.GOOS),
 		Update:       idleUpdate(),
 	}, nil
@@ -331,16 +338,18 @@ func (s *Server) savedConnection(w http.ResponseWriter, r *http.Request) {
 	s.renderFragment(w, "configuration", "connections", data)
 }
 
-func parseInt64Form(r *http.Request, name string) int64 {
+// parseRate reads a rate field in KB/s. Blank is 0, unlimited; anything
+// but a whole number from 0 up is refused, not saved as unlimited.
+func parseRate(r *http.Request, name string) (int64, bool) {
 	v := strings.TrimSpace(r.FormValue(name))
 	if v == "" {
-		return 0
+		return 0, true
 	}
 	n, err := strconv.ParseInt(v, 10, 64)
 	if err != nil || n < 0 {
-		return 0
+		return 0, false
 	}
-	return n
+	return n, true
 }
 
 // --- media servers ---
@@ -369,6 +378,7 @@ func (s *Server) saveMediaServer(w http.ResponseWriter, r *http.Request) {
 	rawURL := strings.TrimSpace(r.FormValue("url"))
 	token := mediaServerCredential(r, msType)
 	skipLocal := r.FormValue("skip_local_playback") == "on"
+	skipAudio := r.FormValue("skip_audio_playback") == "on"
 	enabled := r.FormValue("enabled") == "on"
 
 	if name == "" || rawURL == "" || !clients.SupportedMediaServerType(msType) {
@@ -426,6 +436,7 @@ func (s *Server) saveMediaServer(w http.ResponseWriter, r *http.Request) {
 		URL:                 rawURL,
 		CredentialEncrypted: credentialEncrypted,
 		SkipLocalPlayback:   skipLocal,
+		SkipAudioPlayback:   skipAudio,
 		Enabled:             enabled,
 	}
 
@@ -532,6 +543,9 @@ func sameOrigin(a, b string) bool {
 
 // probe runs one connection test and writes its result.
 func (s *Server) probe(w http.ResponseWriter, r *http.Request, kind probeKind, target, okMessage string, test func(context.Context) error) {
+	// The server's write timeout runs from the request's start and is no
+	// longer than a test may take, so a slow test's answer would be cut off.
+	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(testConnectionTimeout + probeWriteMargin))
 	ctx, cancel := context.WithTimeout(r.Context(), testConnectionTimeout)
 	defer cancel()
 	started := time.Now()
@@ -541,8 +555,9 @@ func (s *Server) probe(w http.ResponseWriter, r *http.Request, kind probeKind, t
 		return
 	}
 	if err != nil {
-		field, hint := classifyProbeError(kind, err)
-		s.writeTestResult(w, testResult{Target: target, Message: clients.Redact(err).Error(), Fields: field, Hint: hint, Elapsed: time.Since(started)})
+		elapsed := time.Since(started)
+		field, hint := classifyProbeError(kind, err, elapsed)
+		s.writeTestResult(w, testResult{Target: target, Message: clients.Redact(err).Error(), Fields: field, Hint: hint, Elapsed: elapsed})
 		return
 	}
 	s.writeTestResult(w, testResult{OK: true, Target: target, Message: okMessage, Elapsed: time.Since(started)})
@@ -674,16 +689,26 @@ func (s *Server) saveDownloader(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	var rates [4]int64
+	for i, field := range []string{"default_download_limit", "default_upload_limit", "backup_download_limit", "backup_upload_limit"} {
+		n, ok := parseRate(r, field)
+		if !ok {
+			s.renderConfigError(w, r, "Rates are whole numbers of KB/s, 0 or more. 0 means unlimited.")
+			return
+		}
+		rates[i] = n
+	}
+
 	dl := db.Downloader{
 		ID:                   id,
 		Name:                 name,
 		Type:                 dlType,
 		URL:                  rawURL,
 		CredentialEncrypted:  credentialEncrypted,
-		DefaultDownloadLimit: parseInt64Form(r, "default_download_limit"),
-		DefaultUploadLimit:   parseInt64Form(r, "default_upload_limit"),
-		BackupDownloadLimit:  parseInt64Form(r, "backup_download_limit"),
-		BackupUploadLimit:    parseInt64Form(r, "backup_upload_limit"),
+		DefaultDownloadLimit: rates[0],
+		DefaultUploadLimit:   rates[1],
+		BackupDownloadLimit:  rates[2],
+		BackupUploadLimit:    rates[3],
 		AlternativeSpeed:     alternativeSpeed,
 		Enabled:              enabled,
 	}
@@ -862,6 +887,11 @@ type testResultView struct {
 // milliseconds still reads as a test having run. The time shown is real.
 const minTestDuration = 550 * time.Millisecond
 
+// testSeconds is how a connection test's duration reads: 10.0s.
+func testSeconds(d time.Duration) string {
+	return fmt.Sprintf("%.1fs", d.Seconds())
+}
+
 // testResult is one probe's outcome, in the shape the card renders.
 type testResult struct {
 	OK      bool
@@ -888,7 +918,7 @@ func (s *Server) writeTestResult(w http.ResponseWriter, res testResult) {
 		view.Fields = nil
 	}
 	if res.Elapsed > 0 {
-		view.Elapsed = fmt.Sprintf("%.1fs", res.Elapsed.Seconds())
+		view.Elapsed = testSeconds(res.Elapsed)
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	s.renderFragment(w, "configuration", "testresult", view)

@@ -269,3 +269,28 @@ func TestHealthChangesAreAnnounced(t *testing.T) {
 		time.Sleep(50 * time.Millisecond)
 	}
 }
+
+// A watcher reads the audio setting at construction too, so turning it
+// on or off replaces it.
+func TestReconcileRestartsOnAudioSettingChange(t *testing.T) {
+	m, database, sink, key := newTestManager(t)
+	id := addServer(t, database, key, "Plex", "http://plex-a.invalid:32400", true)
+	m.Reconcile()
+
+	ms, err := database.GetMediaServer(id)
+	if err != nil {
+		t.Fatalf("getting media server: %v", err)
+	}
+	ms.SkipAudioPlayback = true
+	if err := database.UpdateMediaServer(ms); err != nil {
+		t.Fatalf("updating media server: %v", err)
+	}
+	m.Reconcile()
+
+	if !m.Running(id) {
+		t.Error("expected a replacement watcher to be running after the audio setting changed")
+	}
+	if got := sink.clearedIDs(); len(got) != 1 {
+		t.Errorf("expected the stale watcher's sessions to be cleared once, got %v", got)
+	}
+}

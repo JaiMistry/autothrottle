@@ -27,6 +27,7 @@ type startupInfo struct {
 	Address      string
 	AuthMode     auth.Mode
 	AuthUser     string
+	Proxies      auth.TrustedProxies
 	MediaServers int
 	Downloaders  int
 	Mappings     int
@@ -40,7 +41,7 @@ func printBanner(out io.Writer, build version.Build, info startupInfo) {
 	b.WriteString("\n  Intelligently throttles download clients while a media server has active playback.\n\n")
 
 	runtimeDesc := fmt.Sprintf("%s %s/%s", build.Go, build.OS, build.Arch)
-	if build.Docker {
+	if build.Container != "" {
 		runtimeDesc += " (container)"
 	}
 
@@ -57,6 +58,7 @@ func printBanner(out io.Writer, build version.Build, info startupInfo) {
 	row("Database", info.DatabasePath)
 	row("Listening", info.Address)
 	row("Auth", authDesc(info))
+	row("Proxies", proxiesDesc(info.Proxies))
 	row("Configured", configuredDesc(info))
 	b.WriteString("\n")
 	if info.AuthMode == auth.ModeSetup {
@@ -89,6 +91,21 @@ func authDesc(info startupInfo) string {
 	default:
 		return "not set up yet (open the web UI to create an account)"
 	}
+}
+
+// proxiesDesc lists TRUSTED_PROXIES, or nothing when none are set.
+func proxiesDesc(proxies auth.TrustedProxies) string {
+	parts := make([]string, len(proxies))
+	for i, p := range proxies {
+		parts[i] = p.String()
+		if p.IsSingleIP() {
+			parts[i] = p.Addr().String()
+		}
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	return "trusting X-Forwarded-For from " + strings.Join(parts, ", ")
 }
 
 // configuredDesc reads "3 media servers · 2 downloaders · 5 mappings".

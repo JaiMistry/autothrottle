@@ -136,6 +136,19 @@ html[data-rail="collapsed"] .at-shell .at-rail-foot form { grid-row: 2; grid-col
 /* min-height: 0, not 100%: a percentage of the indefinite 1fr row
    re-inflates it. */
 .at-main-col { display: grid; grid-template-rows: auto 1fr auto; min-width: 0; min-height: 0; }
+/* Changing page (app.js): the content dims while the next page loads,
+   then fades in, rising a few pixels. The bar and menu stay still. */
+.at-main-col { transition: opacity var(--dur-fast) var(--ease-out); }
+.at-main-col.at-leaving { opacity: .4; }
+.at-main-col.at-entering { animation: atPageIn var(--dur-base) var(--ease-out); }
+.at-main-col.at-entering > .at-main { animation: atPageRise var(--dur-base) var(--ease-out); }
+@keyframes atPageIn { from { opacity: 0; } }
+@keyframes atPageRise { from { transform: translateY(6px); } }
+@media (prefers-reduced-motion: reduce) {
+  .at-main-col { transition: none; }
+  .at-main-col.at-leaving { opacity: 1; }
+  .at-main-col.at-entering, .at-main-col.at-entering > .at-main { animation: none; }
+}
 .at-main { padding: var(--space-9) 26px var(--space-9); min-width: 0; }
 .at-foot {
   display: flex;
@@ -881,6 +894,15 @@ html[data-rail="collapsed"] .at-shell .at-rail-foot form { grid-row: 2; grid-col
 }
 .at-hint:hover .at-hint-anchor,
 .at-hint:focus-within .at-hint-anchor { opacity: 1; visibility: visible; pointer-events: auto; }
+/* A hint that ends a checkbox's label or a rate note can sit at the
+   drawer's right edge: its bubble starts at the label or note instead,
+   and wraps to fit it. */
+.at-check-label, .at-ratepair-note { position: relative; }
+.at-check-label .at-hint, .at-ratepair-note .at-hint { position: static; }
+.at-check-label .at-hint-anchor, .at-ratepair-note .at-hint-anchor { left: 0; max-width: 100%; }
+.at-check-label .at-hint-bubble, .at-ratepair-note .at-hint-bubble { white-space: normal; }
+/* A hint and the word before it wrap as one. */
+.at-nowrap { white-space: nowrap; }
 .at-hint-link { color: var(--accent); text-decoration: none; border-bottom: 1px solid color-mix(in srgb, var(--accent) 45%, transparent); }
 .at-hint-link:hover { color: var(--accent); }
 .at-ratepair-grid {
@@ -940,6 +962,7 @@ html[data-rail="collapsed"] .at-shell .at-rail-foot form { grid-row: 2; grid-col
   pointer-events: none;
 }
 .at-ratepair-note { font-size: var(--text-caption); color: var(--text-faint); }
+.at-ratepair-note[data-tone="warn"] { color: var(--warn); }
 
 /* ── Tabs ────────────────────────────────────────────────────────── */
 
@@ -1102,6 +1125,7 @@ html[data-theme-mode="dark"] .at-themetoggle-label[data-mode="dark"] { display: 
 .at-readonly-value { display: grid; gap: 2px; flex: 1 1 200px; min-width: 0; }
 .at-readonly-value > span:first-child { font-size: var(--text-ui); font-family: var(--font-mono); color: var(--text); }
 .at-readonly-note { font-size: var(--text-caption); color: var(--text-faint); }
+.at-readonly-value > span[data-tone="critical"] { color: var(--critical); }
 
 /* ── Update check ────────────────────────────────────────────────── */
 

@@ -7,6 +7,61 @@ and AutoThrottle adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.2.2] - 2026-12-21
+
+### Fixed
+
+- qBittorrent no longer bans AutoThrottle's address after its password changes. AutoThrottle now keeps one signed-in session instead of signing in for every change, and a password qBittorrent rejects isn't sent again until it's updated in Configuration or a connection test passes.
+
+### Security
+
+- Sign-in attempts are now limited per visitor's address instead of across everyone, so someone guessing can't lock you out, and only failed attempts count. Behind a reverse proxy, set the new `TRUSTED_PROXIES` to your proxy's address or range so each visitor gets their own limit.
+
+## [1.2.1] - 2026-12-15
+
+### Fixed
+
+- A download client's rate fields now refuse a negative or non-numeric value instead of saving it as unlimited, and the form warns while both throttled rates are 0, since throttling then slows nothing.
+- A media server that stops answering altogether now shows on the Dashboard as unreachable, holding the throttle from the last playback seen, instead of still reading Playing.
+- A connection test against a slow server no longer ends without a result when it takes close to its full ten seconds.
+- Transmission's limits now match qBittorrent's and Deluge's for the same rate. Transmission counts a kB as 1,000 bytes rather than 1,024, so its limits used to come out about 2% lower. Its own interface now shows the converted figure, such as 1,024 kB/s for 1,000 KB/s, and a hint on the downloader form explains why.
+- The Dashboard's session timer now appears as soon as playback throttles the first download client, instead of only once the slowest one has answered.
+
+### Security
+
+- [GO-2026-7037]: excessive allocations in media type parsing in net/http, net/http/httputil, and mime/multipart → closed by updating Go to 1.27.5. ([#36])
+- [GO-2026-7038]: excessive memory consumption from unused JSON errors in decoding in encoding/json → closed by updating Go to 1.27.5. ([#36])
+- [GO-2026-7039]: small field names can pin large Content-Disposition headers in memory in mime/multipart → closed by updating Go to 1.27.5. ([#36])
+- [GO-2026-7049]: HTTPS proxy HTTP/2 connection pooled under target authority in net/http → closed by updating Go to 1.27.5. ([#36])
+- [GO-2026-7051]: excessive CPU consumption in IDNA processing in net/http → closed by updating Go to 1.27.5. ([#36])
+- [GO-2026-7052]: excessive CPU usage in ReverseProxy when forwarding many trailers in net/http/httputil → closed by updating Go to 1.27.5. ([#36])
+
+## [1.2.0] - 2026-12-02
+
+### Added
+
+- Each media server can ignore audio-only playback (music, audiobooks and podcasts), which barely uses bandwidth, so it doesn't throttle your download clients. It's off until you turn it on. ([#29])
+
+### Changed
+
+- Moving between pages fades the new page in instead of snapping to it, and on phones the menu slides away as it should.
+- With sign-in turned off, About now just says "disabled", in red.
+- Running under Podman, About's Runtime now says podman, as it says docker under Docker.
+
+### Fixed
+
+- A download client no longer ends up with the wrong limits when playback starts and stops within moments of each other.
+- Turning off or deleting a download client while it's throttled now puts its default limits back, instead of leaving it throttled.
+- Changing a download client's address, type or login now applies its current limits there straight away, instead of at the next playback change.
+
+## [1.1.3] - 2026-11-16
+
+### Security
+
+- [GO-2026-6859]: HTTP/1 server crash due to MaxBytesReader header race in net/http → closed by updating Go to 1.27.4. ([e47ea62])
+
+## [1.1.2] - 2026-11-03
+
 ### Fixed
 
 - The Throttle History dates are no longer partly hidden under the first hour's cells on phones.
@@ -51,9 +106,24 @@ and AutoThrottle adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 Initial release.
 
-[Unreleased]: https://github.com/JaiMistry/autothrottle/compare/v1.1.1...HEAD
+[Unreleased]: https://github.com/JaiMistry/autothrottle/compare/v1.2.2...HEAD
+[1.2.2]: https://github.com/JaiMistry/autothrottle/compare/v1.2.1...v1.2.2
+[1.2.1]: https://github.com/JaiMistry/autothrottle/compare/v1.2.0...v1.2.1
+[1.2.0]: https://github.com/JaiMistry/autothrottle/compare/v1.1.3...v1.2.0
+[1.1.3]: https://github.com/JaiMistry/autothrottle/compare/v1.1.2...v1.1.3
+[1.1.2]: https://github.com/JaiMistry/autothrottle/compare/v1.1.1...v1.1.2
 [1.1.1]: https://github.com/JaiMistry/autothrottle/compare/v1.1.0...v1.1.1
 [1.1.0]: https://github.com/JaiMistry/autothrottle/compare/v1.0.1...v1.1.0
 [1.0.1]: https://github.com/JaiMistry/autothrottle/compare/v1.0.0...v1.0.1
 [1.0.0]: https://github.com/JaiMistry/autothrottle/releases/tag/v1.0.0
 [#6]: https://github.com/JaiMistry/autothrottle/issues/6
+[#29]: https://github.com/JaiMistry/autothrottle/issues/29
+[e47ea62]: https://github.com/JaiMistry/autothrottle/commit/e47ea620f51794f1491422bfd85687f848831e16
+[GO-2026-6859]: https://pkg.go.dev/vuln/GO-2026-6859
+[GO-2026-7037]: https://pkg.go.dev/vuln/GO-2026-7037
+[GO-2026-7038]: https://pkg.go.dev/vuln/GO-2026-7038
+[GO-2026-7039]: https://pkg.go.dev/vuln/GO-2026-7039
+[GO-2026-7049]: https://pkg.go.dev/vuln/GO-2026-7049
+[GO-2026-7051]: https://pkg.go.dev/vuln/GO-2026-7051
+[GO-2026-7052]: https://pkg.go.dev/vuln/GO-2026-7052
+[#36]: https://github.com/JaiMistry/autothrottle/pull/36

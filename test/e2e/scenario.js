@@ -96,6 +96,11 @@ const MOVIE = { id: MEDIA.itemId, durationMs: MEDIA.durationMs };
 const EPISODE = { id: MEDIA.episodeId, durationMs: MEDIA.episodeDurationMs };
 // The show's last episode: nothing comes after it for autoplay to play.
 const FINALE = { id: MEDIA.finaleId, durationMs: MEDIA.finaleDurationMs };
+// A 90-second track in a music library, for the audio exemption.
+const TRACK = { id: MEDIA.trackId, durationMs: MEDIA.trackDurationMs };
+// A 90-second audiobook in its own library, on Jellyfin and Emby. Plex
+// keeps audiobooks in a music library, as tracks, so the track covers it.
+const BOOK = MEDIA.bookId ? { id: MEDIA.bookId, durationMs: MEDIA.bookDurationMs } : null;
 
 // A player keeps reporting progress while it plays; this does the same.
 // from is where it starts, in seconds.
@@ -257,7 +262,8 @@ function explainChromeFailure() {
   await page.setViewport({ width: 1440, height: 1000 });
   page.setDefaultTimeout(30000);
   const pageErrors = [];
-  page.on('pageerror', (e) => pageErrors.push(e.message));
+  // A page can throw anything; a rejection with no reason arrives as undefined.
+  page.on('pageerror', (e) => pageErrors.push(e instanceof Error ? e.message : `${page.url()}: threw ${String(e)}`));
   // The nesting guard warning means a page was aimed at part of a page.
   page.on('console', (m) => { if (m.text().includes('a full page was aimed at')) pageErrors.push(m.text()); });
   const oneShell = () => page.evaluate(() => document.querySelectorAll('.at-shell').length === 1 && document.querySelectorAll('.at-rail').length === 1);
@@ -281,17 +287,31 @@ function explainChromeFailure() {
   // from going idle: named when it never does.
   const unanswered = new Map();
   let lastRequestEvent = Date.now();
+  let loading = null; // a page load not yet committed
   page.on('request', (r) => {
     // Loading a page cancels what the last one still had in flight, but
     // Puppeteer can miss the cancel of a request whose response had begun
     // and count it in flight for good, so its own idle wait never ends.
-    if (r.isNavigationRequest() && r.frame() === page.mainFrame()) unanswered.clear();
+    if (r.isNavigationRequest() && r.frame() === page.mainFrame()) { unanswered.clear(); loading = r; }
     unanswered.set(r, Date.now());
     lastRequestEvent = Date.now();
   });
+  // The old page keeps running until the new one commits, and a live update
+  // landing in between sends a request the commit cancels, which Puppeteer
+  // never reports either. Nothing of the new page is asked for before the
+  // commit, so what is still waiting then belongs to the old one. Only a
+  // page load commits: pushState navigates too, but cancels nothing.
+  page.on('framenavigated', (f) => {
+    if (f !== page.mainFrame() || !loading) return;
+    loading = null;
+    unanswered.clear();
+  });
   const answered = (r) => { unanswered.delete(r); lastRequestEvent = Date.now(); };
   page.on('response', (r) => answered(r.request()));
-  page.on('requestfailed', answered);
+  page.on('requestfailed', (r) => {
+    if (r === loading) loading = null; // a page load that never commits
+    answered(r);
+  });
   // htmx-boosted submits swap over XHR; wait for the network to settle.
   // The quiet is timed from the end of the action, not its start: a click
   // on a busy runner can take longer than the quiet itself, which once let
@@ -534,7 +554,9 @@ function explainChromeFailure() {
     const q = await qbittorrent.limits();
     check(q.down === 1500 * 1024 && q.up === 300 * 1024, 'qBittorrent really is limited to 1500/300 KB/s', JSON.stringify(q));
     const t = await transmission.limits();
-    check(t.down === 900 && t.up === 180, 'Transmission really is limited to 900/180 KB/s', JSON.stringify(t));
+    // Transmission counts a kB as 1,000 bytes; AutoThrottle, like the
+    // others, as 1,024: 900/180 KB/s is 922/184 of Transmission's.
+    check(t.down === 922 && t.up === 184, 'Transmission really is limited to 900/180 KB/s (922/184 kB/s)', JSON.stringify(t));
     const dl = await deluge.limits();
     check(dl.down === 1200 && dl.up === 240, 'Deluge really is limited to 1200/240 KB/s', JSON.stringify(dl));
     check((await page.content()).includes(MEDIA.itemName), 'the playing title is shown');
@@ -754,10 +776,10 @@ function explainChromeFailure() {
 
     section('Local playback exemption');
     // The player runs on this machine, so the server sees local playback.
-    async function setExempt(on) {
+    async function setExempt(on, name = 'skip_local_playback') {
       await navigate('/configuration?tab=connections');
       await openSheet('button[hx-get^="/configuration/media-servers/"][hx-get$="/edit"]');
-      const box = await page.$('#ms-form [name=skip_local_playback]');
+      const box = await page.$(`#ms-form [name=${name}]`);
       if ((await box.evaluate((b) => b.checked)) !== on) await box.click();
       // A server restarted moments ago can still answer 503 while it
       // finishes starting, though it already reads as Idle.
@@ -781,6 +803,33 @@ function explainChromeFailure() {
     await local.stop();
     await setExempt(false);
 
+    section('Audio playback exemption');
+    // Back from the server form setExempt saved, to where the checks read.
+    await navigate('/');
+    check(!!(await releasedAgain()), 'nothing is throttled before the track starts',
+      JSON.stringify({ dashboard: await dashboard(), sessions: await page.$$eval('.at-session-title', (es) => es.map((e) => e.textContent.trim())), qbittorrent: await qbittorrent.limits() }));
+    // Counted first, so the track is known to play and throttle: its
+    // not throttling below is then the exemption's doing.
+    const audio = [['a track', TRACK], ...(BOOK ? [['an audiobook', BOOK]] : [])];
+    for (const [what, item] of audio) {
+      const counted = startPlayer(item, 5);
+      check(!!(await throttledAgain()), `${what} throttles while audio counts`);
+      await counted.stop();
+      check(!!(await releasedAgain()), 'and releases when it stops',
+        JSON.stringify({ dashboard: await dashboard(), sessions: await page.$$eval('.at-session-title', (es) => es.map((e) => e.textContent.trim())), qbittorrent: await qbittorrent.limits() }));
+    }
+    await setExempt(true, 'skip_audio_playback');
+    await navigate('/');
+    for (const [what, item] of audio) {
+      const ignored = startPlayer(item, 5);
+      await sleep(7000);
+      const da = await dashboard();
+      check(da.hero === 'Nothing is throttled' && (await qbittorrent.limits()).down === 0,
+        `${what} is ignored when the audio exemption is on`, JSON.stringify(da));
+      await ignored.stop();
+    }
+    await setExempt(false, 'skip_audio_playback');
+
     section('Editing');
     // Only the connection's own fields need a new test; nothing is saved here.
     await navigate('/configuration?tab=connections');
@@ -791,6 +840,8 @@ function explainChromeFailure() {
     check(await canSave('#ms-form'), 'renaming a server needs no new test');
     await page.click('#ms-form [name=skip_local_playback]');
     check(await canSave('#ms-form'), 'nor does the local playback switch');
+    await page.click('#ms-form [name=skip_audio_playback]');
+    check(await canSave('#ms-form'), 'or the audio playback switch');
     await fill('#ms-form [name=url]', 'http://192.0.2.1:8096');
     check(!(await canSave('#ms-form')), 'changing its address does');
     await fill('#ms-form [name=url]', savedUrl);

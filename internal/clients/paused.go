@@ -42,6 +42,10 @@ type pausedTracker struct {
 	mu       sync.Mutex
 	since    map[string]time.Time
 	position map[string]time.Duration // last reported, to spot a stall
+	// retained is the set of sessions the store was last pruned to. Jellyfin
+	// and Emby report every 1.5 s, so the store is only asked again when
+	// that set changes.
+	retained map[string]bool
 }
 
 func newPausedTracker(timeout time.Duration) *pausedTracker {
@@ -127,7 +131,16 @@ func (p *pausedTracker) forget(sessionKey string) {
 // retain drops every session not in present, from a snapshot: the one
 // moment the full set of existing sessions is known.
 func (p *pausedTracker) retain(present map[string]bool) {
-	if p.store != nil {
+	p.mu.Lock()
+	changed := p.retained == nil || !sameKeys(p.retained, present)
+	if changed {
+		p.retained = make(map[string]bool, len(present))
+		for key := range present {
+			p.retained[key] = true
+		}
+	}
+	p.mu.Unlock()
+	if changed && p.store != nil {
 		if err := p.store.Retain(present); err != nil {
 			slog.Warn("pruning pause state", "error", err)
 		}
@@ -144,4 +157,17 @@ func (p *pausedTracker) retain(present map[string]bool) {
 			delete(p.position, key)
 		}
 	}
+}
+
+// sameKeys reports whether two sets hold the same keys.
+func sameKeys(a, b map[string]bool) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for key := range a {
+		if !b[key] {
+			return false
+		}
+	}
+	return true
 }

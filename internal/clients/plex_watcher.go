@@ -24,13 +24,15 @@ type PlexWatcher struct {
 	BaseURL           string
 	Token             string
 	SkipLocalPlayback bool
+	// SkipAudioPlayback leaves out music, audiobooks and podcasts.
+	SkipAudioPlayback bool
 
 	events chan SessionEvent
 	conn   connectionTracker
 	paused *pausedTracker
 
-	mu         sync.Mutex
-	localCache map[string]bool // sessionKey -> is-local, cached while active
+	mu    sync.Mutex
+	kinds map[string]plexKind // sessionKey -> what notifications don't say, cached while listed
 	// lastPos is each announced session's last position; a session not
 	// in it has not been announced yet.
 	lastPos map[string]time.Duration
@@ -44,7 +46,7 @@ func NewPlexWatcher(baseURL, token string, skipLocalPlayback bool) *PlexWatcher 
 		Token:             token,
 		SkipLocalPlayback: skipLocalPlayback,
 		events:            make(chan SessionEvent, 16),
-		localCache:        make(map[string]bool),
+		kinds:             make(map[string]plexKind),
 		lastPos:           make(map[string]time.Duration),
 	}
 	w.paused = newPausedTracker(pausedSessionTimeout)
@@ -109,7 +111,7 @@ func (w *PlexWatcher) handleMessage(ctx context.Context, data []byte) {
 		}
 		if !plexStateCounts(n.State) {
 			w.mu.Lock()
-			delete(w.localCache, n.SessionKey)
+			delete(w.kinds, n.SessionKey)
 			delete(w.lastPos, n.SessionKey)
 			w.mu.Unlock()
 			w.paused.forget(n.SessionKey)
@@ -134,23 +136,23 @@ func (w *PlexWatcher) handleMessage(ctx context.Context, data []byte) {
 			continue
 		}
 
-		if w.SkipLocalPlayback {
-			local, ok := w.cachedLocal(n.SessionKey)
+		if w.SkipLocalPlayback || w.SkipAudioPlayback {
+			kind, ok := w.cachedKind(n.SessionKey)
 			if !ok {
 				var err error
-				local, err = w.isSessionLocal(ctx, n.SessionKey)
+				kind, err = w.sessionKind(ctx, n.SessionKey)
 				if err != nil {
-					// Unknown counts as non-local: a failed lookup must
-					// not silently stop throttling.
-					slog.Warn("checking session locality", "session", n.SessionKey, "error", err)
-					local = false
+					// Unknown counts as neither local nor audio: a failed
+					// lookup must not silently stop throttling.
+					slog.Warn("checking a session", "session", n.SessionKey, "error", err)
+					kind = plexKind{}
 				}
 				w.mu.Lock()
-				w.localCache[n.SessionKey] = local
+				w.kinds[n.SessionKey] = kind
 				w.mu.Unlock()
 			}
-			if local {
-				continue // exempt
+			if w.exempt(kind) {
+				continue
 			}
 		}
 
@@ -213,12 +215,12 @@ func (w *PlexWatcher) fillDetail(ctx context.Context, sessionKey string) {
 	}
 }
 
-// listed reports whether Plex lists a session, recording the locality of
-// each one it lists. A cached locality means it was listed at the last
-// look: the snapshot forgets those Plex stops listing. A failed lookup
+// listed reports whether Plex lists a session, recording the kind of
+// each one it lists. A cached kind means it was listed at the last look:
+// the snapshot forgets those Plex stops listing. A failed lookup
 // counts as listed: being unsure must not stop throttling.
 func (w *PlexWatcher) listed(ctx context.Context, sessionKey string) bool {
-	if _, ok := w.cachedLocal(sessionKey); ok {
+	if _, ok := w.cachedKind(sessionKey); ok {
 		return true
 	}
 	ctx, cancel := context.WithTimeout(ctx, detailTimeout)
@@ -235,17 +237,32 @@ func (w *PlexWatcher) listed(ctx context.Context, sessionKey string) bool {
 		if s.SessionKey == "" {
 			continue
 		}
-		w.localCache[s.SessionKey] = s.Player.Local
+		w.kinds[s.SessionKey] = kindOf(s)
 		found = found || s.SessionKey == sessionKey
 	}
 	return found
 }
 
-func (w *PlexWatcher) cachedLocal(sessionKey string) (bool, bool) {
+func (w *PlexWatcher) cachedKind(sessionKey string) (plexKind, bool) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	v, ok := w.localCache[sessionKey]
+	v, ok := w.kinds[sessionKey]
 	return v, ok
+}
+
+// plexKind is what the filters need to know about a session that its
+// notifications don't say.
+type plexKind struct{ local, audio bool }
+
+// kindOf reads it from the session list. Plex reports music, and
+// audiobooks and podcasts kept in a music library, as tracks.
+func kindOf(s plexSession) plexKind {
+	return plexKind{local: s.Player.Local, audio: s.Type == "track"}
+}
+
+// exempt reports whether this server's settings leave a session out.
+func (w *PlexWatcher) exempt(k plexKind) bool {
+	return w.SkipLocalPlayback && k.local || w.SkipAudioPlayback && k.audio
 }
 
 // Snapshot lists the sessions Plex reports as playing, filtered as the
@@ -267,7 +284,7 @@ func (w *PlexWatcher) Snapshot(ctx context.Context) ([]Session, error) {
 		if !plexStateCounts(s.Player.State) {
 			continue
 		}
-		if w.SkipLocalPlayback && s.Player.Local {
+		if w.exempt(kindOf(s)) {
 			continue
 		}
 		// Only this poll notices an abandoned pause: the stream sends one
@@ -295,14 +312,14 @@ func (w *PlexWatcher) Snapshot(ctx context.Context) ([]Session, error) {
 			delete(w.lastPos, key)
 		}
 	}
-	for key := range w.localCache {
+	for key := range w.kinds {
 		if !present[key] {
-			delete(w.localCache, key)
+			delete(w.kinds, key)
 		}
 	}
 	for _, s := range sessions {
 		if s.SessionKey != "" {
-			w.localCache[s.SessionKey] = s.Player.Local
+			w.kinds[s.SessionKey] = kindOf(s)
 		}
 	}
 	w.mu.Unlock()
@@ -379,19 +396,19 @@ func (w *PlexWatcher) fetchSessions(ctx context.Context) ([]plexSession, error) 
 	return out.MediaContainer.Metadata, nil
 }
 
-// isSessionLocal cross-references /status/sessions for the given
-// session's Player.local flag.
-func (w *PlexWatcher) isSessionLocal(ctx context.Context, sessionKey string) (bool, error) {
+// sessionKind cross-references /status/sessions for what the given
+// session's notifications don't say.
+func (w *PlexWatcher) sessionKind(ctx context.Context, sessionKey string) (plexKind, error) {
 	sessions, err := w.fetchSessions(ctx)
 	if err != nil {
-		return false, err
+		return plexKind{}, err
 	}
 	for _, s := range sessions {
 		if s.SessionKey == sessionKey {
-			return s.Player.Local, nil
+			return kindOf(s), nil
 		}
 	}
-	return false, fmt.Errorf("session %s not found in current sessions", sessionKey)
+	return plexKind{}, fmt.Errorf("session %s not found in current sessions", sessionKey)
 }
 
 func plexWebSocketURL(baseURL, token string) string {

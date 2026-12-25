@@ -24,13 +24,13 @@ jobs:
   scan:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0 # the history, to see what main has since the release
 
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v7
         with:
-          go-version: "1.27.3"
+          go-version: "1.27.5"
           cache: false
 
       - name: Pull the latest release
@@ -101,12 +101,12 @@ jobs:
           fi
           echo "state=$state" >> "$GITHUB_OUTPUT"
 
-      - uses: docker/setup-buildx-action@v3
+      - uses: docker/setup-buildx-action@v4
         if: steps.main.outputs.state == 'changed'
 
       - name: Build main
         if: steps.main.outputs.state == 'changed'
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v7
         with:
           context: .
           load: true
@@ -166,14 +166,9 @@ jobs:
             exit 0
           fi
 
-          # The IDs each scan found: govulncheck's GO-… and the Vulnerability
-          # column of Trivy's table.
-          ids() {
-            {
-              grep -oE '^Vulnerability #[0-9]+: GO-[0-9]+-[0-9]+' "$1" 2>/dev/null | awk '{print $3}'
-              awk -F'│' '{gsub(/ /, "", $3); if ($3 ~ /^(CVE|GHSA|GO)-/) print $3}' "$2" 2>/dev/null
-            } | sort -u
-          }
+          # The IDs each scan found. The release compares the same way to
+          # write its Security notes.
+          ids() { .github/scripts/vulnerability_ids.sh "$1" "$2"; }
 
           case "$MAIN" in
             unchanged)
@@ -184,12 +179,14 @@ jobs:
               ;;
             changed)
               fixed=$(comm -23 <(ids govulncheck.txt trivy.txt) <(ids govulncheck-main.txt trivy-main.txt))
-              if [ -n "$fixed" ]; then
-                count=$(wc -l <<< "$fixed")
-                [ "$count" = 1 ] && what="a known vulnerability" || what="$count known vulnerabilities"
-                gh workflow run release.yml --ref main -f bump=patch \
-                  -f notes="Released early: fixes $what found in $TAG by the weekly scan." \
-                  -f security="$(paste -sd' ' - <<< "$fixed")"
+              # A security release is a patch, so it starts only when
+              # nothing under Unreleased needs more (release_notes.py level).
+              # Otherwise it waits for a release started by hand.
+              need=$(python3 .github/scripts/release_notes.py level)
+              if [ -n "$fixed" ] && [ "$need" != patch ]; then
+                next="Main fixes $(paste -sd, - <<< "$fixed" | sed 's/,/, /g'), but what's written under Unreleased needs a $need release, so no release was started. Start one by hand with bump set to $need: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/workflows/release.yml. It finds what it fixes by itself, and this issue closes itself once a scan of that release is clean."
+              elif [ -n "$fixed" ]; then
+                gh workflow run release.yml --ref main -f bump=patch
                 next="Main fixes $(paste -sd, - <<< "$fixed" | sed 's/,/, /g'), so a patch release has been started: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/workflows/release.yml. The new release is scanned as soon as it is out, and this issue closes itself if that scan is clean."
               else
                 next="Main has changed since $TAG, but a scan of it finds the same vulnerabilities, so there is no fix to release yet. Once one is in (Renovate's, or one made by hand), the next scan releases it."
@@ -227,3 +224,18 @@ jobs:
           else
             gh issue create --title "$title" --label security --body-file body.md
           fi
+
+  # GitHub sends the failure hook nothing for a run its own token started,
+  # as a release starts this scan, so this reports the failure itself.
+  report-failure:
+    needs: [scan]
+    if: failure() && github.event_name == 'workflow_dispatch' && github.triggering_actor == 'github-actions[bot]'
+    uses: ./.github/workflows/failure-hook.yml
+    with:
+      run_url: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+      run_id: ${{ github.run_id }}
+      workflow: ${{ github.workflow }}
+      event: ${{ github.event_name }}
+      branch: ${{ github.ref_name }}
+      sha: ${{ github.sha }}
+    secrets: inherit

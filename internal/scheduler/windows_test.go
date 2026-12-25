@@ -461,3 +461,96 @@ func TestReady(t *testing.T) {
 		t.Fatalf("no controller: %v", err)
 	}
 }
+
+// Turned off or deleted inside a time window, a downloader gets Default
+// back: no one would end the window for it. Alternative speed goes off
+// too, where AutoThrottle managed it.
+func TestRemovingADownloaderInsideAWindowRestoresDefault(t *testing.T) {
+	for name, remove := range map[string]func(*db.DB, db.Downloader) error{
+		"turned off": func(d *db.DB, dl db.Downloader) error { dl.Enabled = false; return d.UpdateDownloader(dl) },
+		"deleted":    func(d *db.DB, dl db.Downloader) error { return d.DeleteDownloader(dl.ID) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			s, database, _ := newTestScheduler(t)
+			controller := withController(s)
+			_, dlID := addServerAndDownloader(t, database)
+			addWindow(t, database, dlID, allDay(3000, 700, true))
+			s.resolve(context.Background())
+			if got := controller.last(t); got.Normal.DownloadKBps != 3000 {
+				t.Fatalf("not in the window to begin with: %+v", got)
+			}
+
+			dl, _ := database.GetDownloader(dlID)
+			if err := remove(database, dl); err != nil {
+				t.Fatal(err)
+			}
+			s.resolve(context.Background())
+			got := controller.last(t)
+			want := clients.Limits{DownloadKBps: dl.DefaultDownloadLimit, UploadKBps: dl.DefaultUploadLimit}
+			if controller.count() != 2 || got.Normal != want || got.AlternativeOn == nil || *got.AlternativeOn {
+				t.Errorf("%d applies, last %+v, want Default with alternative speed off", controller.count(), got)
+			}
+			s.resolve(context.Background())
+			if controller.count() != 2 {
+				t.Errorf("restored more than once")
+			}
+		})
+	}
+}
+
+// A new address, type or login is set up again inside a window too.
+func TestAChangedConnectionReappliesTheWindow(t *testing.T) {
+	s, database, _ := newTestScheduler(t)
+	controller := withController(s)
+	_, dlID := addServerAndDownloader(t, database)
+	addWindow(t, database, dlID, allDay(3000, 700, true))
+	s.resolve(context.Background())
+
+	dl, _ := database.GetDownloader(dlID)
+	dl.URL = "http://elsewhere:8080"
+	if err := database.UpdateDownloader(dl); err != nil {
+		t.Fatal(err)
+	}
+	s.resolve(context.Background())
+	if controller.count() != 2 || controller.last(t).Normal.DownloadKBps != 3000 {
+		t.Fatalf("%d applies, want the window's rates sent to the new address", controller.count())
+	}
+	wantEvent(t, database, "its connection settings changed")
+}
+
+// Limits changed outside are only set back to what is still wanted: a
+// resolve that ran since the reading has the last word.
+func TestSettingBackGivesWayToANewerResolve(t *testing.T) {
+	s, database, _ := newTestScheduler(t)
+	controller := withController(s)
+	msID, dlID := addServerAndDownloader(t, database)
+	mapped(t, database, msID, dlID)
+	addWindow(t, database, dlID, allDay(3000, 700, true))
+	s.resolve(context.Background())
+	s.mu.Lock()
+	seen := s.applied[dlID]
+	s.mu.Unlock()
+
+	// Playback starts between the reading and the write.
+	s.HandleSessionEvent(msID, clients.Session{Key: "a"}, true)
+	s.resolve(context.Background())
+	before := controller.count()
+	dl, _ := database.GetDownloader(dlID)
+	s.putBack(context.Background(), dl, seen)
+	if controller.count() != before {
+		t.Errorf("the window's rates were put back over a throttle: %+v", controller.last(t))
+	}
+
+	// And it waits for a resolve in progress.
+	s.turn <- struct{}{}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer cancel()
+	s.mu.Lock()
+	seen = s.applied[dlID]
+	s.mu.Unlock()
+	s.putBack(ctx, dl, seen)
+	<-s.turn
+	if controller.count() != before {
+		t.Error("wrote during another resolve's turn")
+	}
+}
