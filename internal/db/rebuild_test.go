@@ -17,8 +17,8 @@ func oldDatabase(t *testing.T) string {
 		t.Fatal(err)
 	}
 	defer func() { _ = conn.Close() }()
-	old := strings.Replace(schemaSQL, "'qbittorrent', 'transmission', 'deluge'", "'qbittorrent', 'transmission'", 1)
-	if old == schemaSQL {
+	old := strings.Replace(baselineSQL, "'qbittorrent', 'transmission', 'deluge'", "'qbittorrent', 'transmission'", 1)
+	if old == baselineSQL {
 		t.Fatal("schema.sql's downloader types changed; update this test")
 	}
 	for _, stmt := range []string{

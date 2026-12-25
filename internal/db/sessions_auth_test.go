@@ -75,16 +75,14 @@ func TestSessionTokensAreNotStored(t *testing.T) {
 		t.Error("what the database holds signs in by itself")
 	}
 
-	// A row from before hashing is dropped on open.
+	// A row from before hashing is dropped by the upgrade.
 	if _, err := d.conn.Exec(`DELETE FROM sessions`); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := d.conn.Exec(`INSERT INTO sessions (token, expires_at) VALUES ('raw-old-token', ?)`, FormatTime(time.Now().Add(time.Hour))); err != nil {
 		t.Fatal(err)
 	}
-	if err := d.migrate(); err != nil {
-		t.Fatal(err)
-	}
+	rerunBaseline(t, d)
 	var n int
 	_ = d.conn.QueryRow(`SELECT count(*) FROM sessions`).Scan(&n)
 	if n != 0 {

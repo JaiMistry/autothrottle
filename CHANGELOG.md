@@ -7,6 +7,10 @@ and AutoThrottle adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Before an update changes the database, AutoThrottle now saves a copy of it as `autothrottle-before-upgrade.db` in the data folder. If the update to the database fails, it is undone completely and nothing is lost.
+
 ## [1.2.2] - 2026-12-21
 
 ### Fixed
