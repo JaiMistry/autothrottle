@@ -52,6 +52,16 @@ async function until(what, fn, timeoutMs = 90000) {
 // Jellyfin and Emby take playback reports on their sessions API; Plex takes
 // the timeline a client sends. Either way the server holds a real session.
 const AUTH = `MediaBrowser Client="AutoThrottle E2E", Device="Living Room TV", DeviceId="e2e-player", Version="1.0.0", Token="${MEDIA.userToken}"`;
+// A Jellyfin or Emby settings call: read, or write when given a body.
+async function mediaServer(endpoint, body) {
+  const res = await fetch(MEDIA.base + endpoint, {
+    method: body ? 'POST' : 'GET',
+    headers: { 'Content-Type': 'application/json', Authorization: AUTH, 'X-Emby-Authorization': AUTH, 'X-Emby-Token': MEDIA.userToken },
+    body: body && JSON.stringify(body),
+  });
+  if (!res.ok) throw new Error(`${MEDIA.kind} ${endpoint}: ${res.status}`);
+  return body ? null : res.json();
+}
 const mediaBrowserPlayer = {
   async send(endpoint, item, positionSeconds, paused) {
     const res = await fetch(MEDIA.base + endpoint, {
@@ -792,6 +802,10 @@ function explainChromeFailure() {
       if (r.state !== 'connected') throw new Error('re-testing the server failed: ' + JSON.stringify(r));
       await submit('#ms-form');
     }
+    async function setLocalNetworks(networks) {
+      const settings = MEDIA.kind === 'jellyfin' ? '/System/Configuration/network' : '/System/Configuration';
+      await mediaServer(settings, { ...(await mediaServer(settings)), LocalNetworkSubnets: networks });
+    }
     await setExempt(true);
     await navigate('/');
     const local = startPlayer();
@@ -801,6 +815,20 @@ function explainChromeFailure() {
     check(d.hero === 'Nothing is throttled' && (await qbittorrent.limits()).down === 0,
       'local playback is ignored when the exemption is on', JSON.stringify(d));
     await local.stop();
+    if (!PLEX) {
+      // The server's own list of local networks decides, once it has one:
+      // the player's address is private, but not in this one. Read when
+      // AutoThrottle connects, so the exemption is switched off and on.
+      await setExempt(false);
+      await setLocalNetworks(['198.51.100.0/24']);
+      await setExempt(true);
+      await navigate('/');
+      const outside = startPlayer();
+      check(!!(await throttledAgain()), "a viewer outside the server's own local networks counts, exemption or not");
+      await outside.stop();
+      check(!!(await releasedAgain()), 'and releases when it stops', JSON.stringify(await dashboard()));
+      await setLocalNetworks([]);
+    }
     await setExempt(false);
 
     section('Audio playback exemption');
