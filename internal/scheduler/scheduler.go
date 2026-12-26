@@ -889,8 +889,8 @@ func (s *Scheduler) applyState(ctx context.Context, r resolution) {
 	// a client reached another way: it may not be the one that has them.
 	moved := known && !sameConnection(prev.downloader, dl)
 	same := known && prev.failure == "" && !moved && !prev.stale &&
-		prev.throttled == want.throttled && prev.limits == want.limits && prev.base == want.base &&
-		prev.alternative == want.alternative && prev.cause == want.cause &&
+		prev.throttled == want.throttled && prev.limits == want.limits &&
+		prev.alternative == want.alternative && (!want.alternative || prev.base == want.base) && prev.cause == want.cause &&
 		prev.inWindow == want.inWindow && (!want.inWindow || prev.window.Window == want.window.Window)
 	// Recorded before the call, so the Dashboard shows where it's going;
 	// a failure below replaces it.

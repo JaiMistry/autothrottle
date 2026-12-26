@@ -461,6 +461,24 @@ func TestAWindowLeavesTheClientsAlternativeSpeed(t *testing.T) {
 	}
 }
 
+// Editing Default while throttled has nothing to send until the release,
+// except under alternative speed, where it is already set beneath.
+func TestEditingDefaultWhileThrottled(t *testing.T) {
+	for alternative, want := range map[bool]int{false: 0, true: 1} {
+		w := newWeek(t, "2026-12-25 08:00")
+		w.save(func(dl *db.Downloader) { dl.AlternativeSpeed = alternative })
+		w.play(true)
+		sent := w.client.sent
+		w.save(func(dl *db.Downloader) { dl.DefaultDownloadLimit = 1234 })
+		w.resolve()
+		if got := w.client.sent - sent; got != want {
+			t.Errorf("alternative speed %v: sent %d times, want %d", alternative, got, want)
+		}
+		w.play(false)
+		w.wantRates(rates(1234, 800))
+	}
+}
+
 // Turned off or deleted, a downloader gets Default back: no one would end
 // its window, or its alternative speed, for it.
 func TestARemovedDownloaderLeavesItsWindow(t *testing.T) {
