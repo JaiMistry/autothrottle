@@ -191,6 +191,8 @@ func TestTransmissionSchedulerSwitch(t *testing.T) {
 	}
 }
 
+// No limit is a very high one: 0 in alternative speed stops all traffic,
+// seen on 4.1.0.
 func TestTransmissionAlternative(t *testing.T) {
 	session := map[string]any{}
 	srv := newFakeTransmission(t, session)
@@ -201,7 +203,7 @@ func TestTransmissionAlternative(t *testing.T) {
 		}
 	}
 	set(&Limits{DownloadKBps: 100, UploadKBps: 0})
-	if session["alt-speed-enabled"] != true || session["alt-speed-down"] != float64(102) || session["alt-speed-up"] != float64(0) ||
+	if session["alt-speed-enabled"] != true || session["alt-speed-down"] != float64(102) || session["alt-speed-up"] != float64(transmissionUnlimited) ||
 		session["speed-limit-down"] != float64(922) || session["speed-limit-up-enabled"] != false {
 		t.Errorf("throttled: %v", session)
 	}

@@ -91,14 +91,25 @@ func (Transmission) TurnOffScheduler(ctx context.Context, baseURL, username, pas
 	return nil
 }
 
-// SetAlternative sets everything in one call. Alternative speed has no
-// on/off per direction: 0 there is unlimited.
+// transmissionUnlimited stands in for no limit in alternative speed, which
+// has no on/off per direction: 0 there stops all traffic. In kB/s, so 10
+// GB/s.
+const transmissionUnlimited = 10_000_000
+
+func transmissionAlternativeRate(kbps int64) int64 {
+	if kbps <= 0 {
+		return transmissionUnlimited
+	}
+	return transmissionRate(kbps)
+}
+
+// SetAlternative sets everything in one call.
 func (Transmission) SetAlternative(ctx context.Context, baseURL, username, password string, normal Limits, alternative *Limits) error {
 	args := transmissionLimits(normal.DownloadKBps, normal.UploadKBps)
 	args["alt-speed-enabled"] = alternative != nil
 	if alternative != nil {
-		args["alt-speed-down"] = transmissionRate(alternative.DownloadKBps)
-		args["alt-speed-up"] = transmissionRate(alternative.UploadKBps)
+		args["alt-speed-down"] = transmissionAlternativeRate(alternative.DownloadKBps)
+		args["alt-speed-up"] = transmissionAlternativeRate(alternative.UploadKBps)
 	}
 	if _, err := transmissionCall(ctx, baseURL, username, password, "session-set", args); err != nil {
 		return fmt.Errorf("setting speed limits: %w", err)
