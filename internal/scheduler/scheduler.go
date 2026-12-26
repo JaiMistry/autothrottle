@@ -856,7 +856,8 @@ func (s *Scheduler) applyState(ctx context.Context, r resolution) {
 
 	// A window's rates are about to go out: look whether the client's own
 	// scheduler was turned back on since the last look.
-	if r.inWindow && !r.throttled && !(known && prev.failure == "" && prev.inWindow && prev.window.Window == r.window.Window) {
+	already := known && prev.failure == "" && prev.inWindow && prev.window.Window == r.window.Window
+	if r.inWindow && !r.throttled && !already {
 		on, err := s.SchedulerOn(ctx, dl)
 		if err != nil {
 			s.recordFailure(dl, prev, nil, fmt.Sprintf("couldn't check %s's own scheduler: %v", dl.Name, clients.Redact(err)))
