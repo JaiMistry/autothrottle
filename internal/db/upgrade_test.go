@@ -154,6 +154,7 @@ func TestAFailedUpgradeLeavesTheDatabaseAsItWas(t *testing.T) {
 		"a lost reference": {"an orphan", func(ctx context.Context, tx *sql.Tx) error {
 			return exec(`INSERT INTO mappings (media_server_id, downloader_id) VALUES (98, 99)`)(ctx, tx)
 		}},
+		"a broken constraint": {"a bad row", exec(badRow)},
 	} {
 		err := d.upgrade(context.Background(), path, append(append([]step{}, steps...), step{"a table", exec(`CREATE TABLE extra (n INTEGER)`)}, bad))
 		if err == nil {
@@ -173,6 +174,30 @@ func TestAFailedUpgradeLeavesTheDatabaseAsItWas(t *testing.T) {
 		if err := d.conn.QueryRow(`PRAGMA foreign_keys`).Scan(&fk); err != nil || fk != 1 {
 			t.Errorf("%s: foreign keys are off after it: %d, %v", name, fk, err)
 		}
+	}
+}
+
+// badRow puts in a download client of a type its table doesn't allow.
+const badRow = `PRAGMA ignore_check_constraints = ON;
+	INSERT INTO downloaders (name, type, url) VALUES ('odd', 'nonsense', 'http://x');
+	PRAGMA ignore_check_constraints = OFF`
+
+// Damage already there isn't held against the upgrade: AutoThrottle ran
+// with it until now.
+func TestAnUpgradeGoesAheadOnADatabaseAlreadyDamaged(t *testing.T) {
+	d := newTestDB(t)
+	if _, err := d.conn.Exec(badRow); err != nil {
+		t.Fatal(err)
+	}
+	if found, err := unsound(context.Background(), d.conn); err != nil || found == "" {
+		t.Fatalf("the damage isn't seen to begin with: %q, %v", found, err)
+	}
+	more := append(append([]step{}, steps...), step{"a table", exec(`CREATE TABLE extra (n INTEGER)`)})
+	if err := d.upgrade(context.Background(), filepath.Join(t.TempDir(), "x.db"), more); err != nil {
+		t.Fatal(err)
+	}
+	if v := versionOf(t, d); v != len(more) {
+		t.Errorf("version = %d, want %d", v, len(more))
 	}
 }
 

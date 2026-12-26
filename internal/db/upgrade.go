@@ -36,7 +36,8 @@ type step struct {
 const BackupName = "autothrottle-before-upgrade.db"
 
 // upgrade runs the steps the database hasn't had, all or none of them: one
-// that fails leaves it as it was. One with anything in it is copied first.
+// that fails, or leaves the database unsound, leaves it as it was. One with
+// anything in it is copied first.
 func (d *DB) upgrade(ctx context.Context, path string, steps []step) (err error) {
 	// One connection throughout: foreign_keys is a per-connection setting,
 	// and can't change inside a transaction.
@@ -70,6 +71,15 @@ func (d *DB) upgrade(ctx context.Context, path string, steps []step) (err error)
 		}
 	}
 
+	// Damage from before isn't the upgrade's doing, and AutoThrottle ran with
+	// it until now: refusing would only keep it from starting.
+	before, err := unsound(ctx, conn)
+	if err != nil {
+		return fmt.Errorf("checking the database: %w", err)
+	}
+	if before != "" {
+		slog.Warn("the database was already damaged before upgrading it", "problem", before)
+	}
 	// Off, so rebuilding a table cascades nothing. Checked before the commit.
 	if _, err := conn.ExecContext(ctx, `PRAGMA foreign_keys = OFF`); err != nil {
 		return fmt.Errorf("upgrading the database: %w", err)
@@ -89,12 +99,12 @@ func (d *DB) upgrade(ctx context.Context, path string, steps []step) (err error)
 			return fmt.Errorf("upgrading the database, step %d (%s): %w", from+i+1, s.what, err)
 		}
 	}
-	var broken int
-	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM pragma_foreign_key_check`).Scan(&broken); err != nil {
-		return fmt.Errorf("upgrading the database: %w", err)
+	after, err := unsound(ctx, tx)
+	if err != nil {
+		return fmt.Errorf("checking the upgraded database: %w", err)
 	}
-	if broken > 0 {
-		return fmt.Errorf("upgrading the database: %d rows lost what they refer to", broken)
+	if after != "" && before == "" {
+		return fmt.Errorf("upgrading the database left it damaged, so it was undone: %s", after)
 	}
 	if _, err := tx.ExecContext(ctx, fmt.Sprintf(`PRAGMA user_version = %d`, len(steps))); err != nil {
 		return fmt.Errorf("upgrading the database: %w", err)
@@ -106,6 +116,29 @@ func (d *DB) upgrade(ctx context.Context, path string, steps []step) (err error)
 		slog.Info("upgraded the database", "from", from, "to", len(steps))
 	}
 	return nil
+}
+
+// unsound is the first thing wrong with the database, or "": SQLite's own
+// check of its pages, indexes and constraints, then rows that refer to
+// ones that aren't there.
+func unsound(ctx context.Context, q interface {
+	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
+}) (string, error) {
+	var found string
+	if err := q.QueryRowContext(ctx, `PRAGMA integrity_check(1)`).Scan(&found); err != nil {
+		return "", err
+	}
+	if found != "ok" {
+		return found, nil
+	}
+	var orphans int
+	if err := q.QueryRowContext(ctx, `SELECT count(*) FROM pragma_foreign_key_check`).Scan(&orphans); err != nil {
+		return "", err
+	}
+	if orphans > 0 {
+		return fmt.Sprintf("%d rows lost what they refer to", orphans), nil
+	}
+	return "", nil
 }
 
 // backUp copies the database beside itself, complete before it takes the
