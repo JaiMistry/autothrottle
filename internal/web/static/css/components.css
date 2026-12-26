@@ -1574,6 +1574,8 @@ html[data-theme-mode="dark"] .at-themetoggle-label[data-mode="dark"] { display: 
 .at-sched-times { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr)); gap: var(--space-6); }
 .at-sched-error { font-size: var(--text-caption); color: var(--critical); font-weight: var(--weight-semibold); text-wrap: pretty; }
 
+/* Wraps the flag only so the unused one can go. */
+[data-flag] { display: contents; }
 .at-sched-more { display: grid; gap: var(--space-4); margin-top: var(--space-2); }
 .at-sched-steps { display: grid; gap: var(--space-2); }
 .at-sched-steps-lead { font-size: var(--text-caption); color: var(--text); font-weight: var(--weight-semibold); }

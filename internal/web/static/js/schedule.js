@@ -364,7 +364,7 @@
       rate.querySelector(unlimited ? "[data-pair]" : "[data-unlimited]").remove();
       if (!unlimited) [["up", w.u], ["down", w.d]].forEach(function (leg) {
         var n = rate.querySelector('[data-leg="' + leg[0] + '"]');
-        n.firstChild.data = leg[1] ? leg[1].toLocaleString("en-US") : "unlimited";
+        n.querySelector("svg").nextSibling.data = leg[1] ? leg[1].toLocaleString("en-US") : "unlimited";
         if (!leg[1]) n.querySelector(".at-rate-unit").remove();
       });
       var editBtn = button("Edit", "at-btn--xs", function () { openEditor(i); });

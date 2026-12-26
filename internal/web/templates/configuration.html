@@ -433,9 +433,9 @@
         <template data-rates>
           <span class="at-rate at-rate--unlimited" data-unlimited>Unlimited</span>
           <span class="at-rate" data-pair>{{- "" -}}
-            <span class="at-rate-leg at-rate-leg--up">{{template "ratearrow" dict "Dir" "up" "Size" 13}}<span class="at-rate-n" data-leg="up">0<span class="at-rate-unit">KB/s</span></span></span>{{- "" -}}
+            <span class="at-rate-leg at-rate-leg--up" data-leg="up">{{template "ratearrow" dict "Dir" "up" "Size" 13}}0<span class="at-rate-unit">KB/s</span></span>{{- "" -}}
             <span class="at-rate-sep" aria-hidden="true">/</span>{{- "" -}}
-            <span class="at-rate-leg at-rate-leg--down">{{template "ratearrow" dict "Dir" "down" "Size" 13}}<span class="at-rate-n" data-leg="down">0<span class="at-rate-unit">KB/s</span></span></span>{{- "" -}}
+            <span class="at-rate-leg at-rate-leg--down" data-leg="down">{{template "ratearrow" dict "Dir" "down" "Size" 13}}0<span class="at-rate-unit">KB/s</span></span>{{- "" -}}
           </span>
         </template>
         <template data-editor>
