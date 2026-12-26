@@ -27,7 +27,7 @@ func testConfigPage(tab string) configPageData {
 		pageData:     testPage("Configuration"),
 		Tab:          tab,
 		MediaServers: []mediaServerView{{ID: 1, Name: "Plex", Type: "plex", URL: "http://x", Enabled: true, Sessions: 2}},
-		Downloaders:  []downloaderView{{ID: 1, Name: "qb", Type: "qbittorrent", URL: "http://y", Enabled: true, Dot: statusDot{"good", "Default rates", "Nothing mapped is playing"}}},
+		Downloaders:  []downloaderView{{ID: 1, Name: "qb", Type: "qbittorrent", URL: "http://y", Enabled: true, Dot: statusDot{Tone: "good", Label: "Default rates", Detail: "Nothing mapped is playing"}}},
 		MappingOn:    map[string]bool{"1:1": true},
 		About:        aboutView{Commit: "a3f9c21", BuiltNote: "built 12 Aug 2026", Runtime: "go1.26 · linux/amd64 · docker", BootNote: "last restart: 16 Aug 2026, 09:41", BootUnix: 1755337260000},
 		Uptime:       "0d : 00h : 00m : 00s",

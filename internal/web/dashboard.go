@@ -56,6 +56,10 @@ type downloaderRowView struct {
 	Cause string
 	Down  int64
 	Up    int64
+	// Tag is the time window in force. EditID set makes it a row whose
+	// schedule isn't applied, and is what its Configure button opens.
+	Tag    string
+	EditID int64
 }
 
 type logRowView struct {
@@ -64,6 +68,7 @@ type logRowView struct {
 	Message    string
 	Downloader string
 	Server     string
+	Window     string // the time window it is about, in the server's place
 }
 
 type dashboardData struct {
@@ -188,6 +193,8 @@ func (s *Server) buildDashboardData(r *http.Request) (dashboardData, error) {
 	throttledNames := []string{}
 	unresolvedCount := 0
 	allNormal := len(downloaders) > 0
+	now := time.Now()
+	var inWindow, notApplied []string // sentences for the headline
 	for _, dl := range downloaders {
 		state := s.scheduler.State(dl.ID)
 		row := downloaderRowView{Name: dl.Name, Type: dl.Type}
@@ -220,12 +227,24 @@ func (s *Server) buildDashboardData(r *http.Request) (dashboardData, error) {
 			}
 			row.Down, row.Up = state.DownloadKBps, state.UploadKBps
 			throttledNames = append(throttledNames, dl.Name)
+		case state.Conflict:
+			row.State = "conflict"
+			row.Cause = "Schedule not applied"
+			row.EditID = dl.ID
+			notApplied = append(notApplied, dl.Name+"'s schedule isn't being applied.")
 		default:
 			row.State = "normal"
 			row.Cause = "nothing mapped is playing"
+			if rule := windowRule(state, now); rule != "" {
+				row.Cause = rule
+			}
+			row.Tag = state.Window
 			row.Down, row.Up = state.DownloadKBps, state.UploadKBps
+			if state.Window != "" {
+				inWindow = append(inWindow, fmt.Sprintf("%s is on its %s until %s.", dl.Name, state.Window, clockTime(state.Until)))
+			}
 		}
-		if row.State != "normal" {
+		if row.State != "normal" && row.State != "conflict" {
 			allNormal = false
 		}
 		data.Downloaders = append(data.Downloaders, row)
@@ -240,7 +259,7 @@ func (s *Server) buildDashboardData(r *http.Request) (dashboardData, error) {
 	data.Hero = buildHero(heroInput{
 		paused: paused, sessions: totalSessions, throttled: throttledNames,
 		servers: len(mediaServers), downloaders: len(downloaders), unresolved: unresolved,
-		releasing: s.scheduler.ReleasePending(),
+		releasing: s.scheduler.ReleasePending(), inWindow: inWindow, notApplied: notApplied,
 	})
 	if since, ok := s.scheduler.ThrottlingSince(); ok && data.Hero.Tone == "warn" {
 		data.Hero.Since = since
@@ -252,6 +271,8 @@ func (s *Server) buildDashboardData(r *http.Request) (dashboardData, error) {
 	case !data.Ready || paused:
 	case len(throttledNames) > 0:
 		data.HeroBorder = "warn"
+	case len(inWindow) > 0:
+		data.HeroBorder = "schedule"
 	case allNormal:
 		data.HeroBorder = "good"
 	}
@@ -295,6 +316,9 @@ type heroInput struct {
 	unresolved  bool
 	// releasing: a throttle outlasting its playback for a moment.
 	releasing bool
+	// inWindow and notApplied name the downloaders in a time window, and
+	// those whose schedule can't be applied, a sentence each.
+	inWindow, notApplied []string
 }
 
 // buildHero writes the sentence at the top of the page.
@@ -332,6 +356,13 @@ func buildHero(in heroInput) heroState {
 		return h
 	case in.unresolved:
 		return heroState{Statement: "State not resolved yet", Reason: "Nothing mapped is playing.", Tone: "dim"}
+	case len(in.inWindow)+len(in.notApplied) > 0:
+		h := heroState{Statement: "Nothing is throttled", Tone: "good"}
+		if len(in.inWindow) > 0 {
+			h.Tone = "schedule"
+		}
+		h.Reason = strings.Join(append(in.inWindow, in.notApplied...), " ")
+		return h
 	default:
 		return heroState{Statement: "Nothing is throttled", Reason: "All downloaders at default rates.", Tone: "good"}
 	}
@@ -479,7 +510,7 @@ func logRows(events []db.Event, servers []db.MediaServer, downloaders []db.Downl
 
 	out := make([]logRowView, 0, len(events))
 	for _, e := range events {
-		row := logRowView{Level: e.Level, Message: e.Message}
+		row := logRowView{Level: e.Level, Message: e.Message, Window: e.WindowName.String}
 		if t, err := time.Parse(db.TimeFormat, e.OccurredAt); err == nil {
 			row.Time = t.Local().Format("15:04:05")
 		} else {

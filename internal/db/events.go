@@ -56,7 +56,7 @@ func escapeLike(s string) string {
 // ListEventsFiltered returns matching events, newest first.
 func (d *DB) ListEventsFiltered(f EventFilter) ([]Event, error) {
 	where, args := f.where()
-	query := `SELECT id, occurred_at, level, message, mapping_id, media_server_id, downloader_id
+	query := `SELECT id, occurred_at, level, message, mapping_id, media_server_id, downloader_id, window_name
 	          FROM events` + where + ` ORDER BY occurred_at DESC, id DESC`
 	if f.Limit > 0 {
 		query += " LIMIT " + strconv.Itoa(f.Limit)
@@ -74,7 +74,7 @@ func (d *DB) ListEventsFiltered(f EventFilter) ([]Event, error) {
 	var out []Event
 	for rows.Next() {
 		var e Event
-		if err := rows.Scan(&e.ID, &e.OccurredAt, &e.Level, &e.Message, &e.MappingID, &e.MediaServerID, &e.DownloaderID); err != nil {
+		if err := rows.Scan(&e.ID, &e.OccurredAt, &e.Level, &e.Message, &e.MappingID, &e.MediaServerID, &e.DownloaderID, &e.WindowName); err != nil {
 			return nil, err
 		}
 		out = append(out, e)

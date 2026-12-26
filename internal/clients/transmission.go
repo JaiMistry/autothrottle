@@ -36,20 +36,24 @@ func TestTransmission(ctx context.Context, baseURL, username, password string) e
 	return err
 }
 
-// SetTransmissionLimits sets the ordinary global limits, not turtle
-// mode (the user's own toggle). 0 disables a limit, since a literal 0
+// SetTransmissionLimits sets the ordinary global limits, not alternative
+// speed (the user's own toggle). 0 disables a limit, since a literal 0
 // would stop all traffic.
 func SetTransmissionLimits(ctx context.Context, baseURL, username, password string, downloadLimitKBps, uploadLimitKBps int64) error {
-	args := map[string]any{
+	args := transmissionLimits(downloadLimitKBps, uploadLimitKBps)
+	if _, err := transmissionCall(ctx, baseURL, username, password, "session-set", args); err != nil {
+		return fmt.Errorf("setting speed limits: %w", err)
+	}
+	return nil
+}
+
+func transmissionLimits(downloadLimitKBps, uploadLimitKBps int64) map[string]any {
+	return map[string]any{
 		"speed-limit-down":         transmissionRate(downloadLimitKBps),
 		"speed-limit-down-enabled": downloadLimitKBps > 0,
 		"speed-limit-up":           transmissionRate(uploadLimitKBps),
 		"speed-limit-up-enabled":   uploadLimitKBps > 0,
 	}
-	if _, err := transmissionCall(ctx, baseURL, username, password, "session-set", args); err != nil {
-		return fmt.Errorf("setting speed limits: %w", err)
-	}
-	return nil
 }
 
 // transmissionRate converts a rate in KB/s as AutoThrottle counts them,
@@ -57,6 +61,60 @@ func SetTransmissionLimits(ctx context.Context, baseURL, username, password stri
 // 1,000 bytes (its session-get "speed-bytes"), rounded to the nearest.
 func transmissionRate(kbps int64) int64 {
 	return (kbps*1024 + 500) / 1000
+}
+
+// SchedulerOn reads "Scheduled times" for alternative speed.
+func (Transmission) SchedulerOn(ctx context.Context, baseURL, username, password string) (bool, error) {
+	raw, err := transmissionCall(ctx, baseURL, username, password, "session-get", map[string]any{"fields": []string{"alt-speed-time-enabled"}})
+	if err != nil {
+		return false, err
+	}
+	var session struct {
+		Scheduled *bool `json:"alt-speed-time-enabled"`
+	}
+	if err := json.Unmarshal(raw, &session); err != nil {
+		return false, fmt.Errorf("decoding session: %w", err)
+	}
+	if session.Scheduled == nil {
+		return false, fmt.Errorf("decoding session: Transmission didn't say whether its scheduled times are on")
+	}
+	return *session.Scheduled, nil
+}
+
+// TurnOffScheduler also leaves alternative speed, which turning the times
+// off doesn't: caught mid-schedule, it would stay slow.
+func (Transmission) TurnOffScheduler(ctx context.Context, baseURL, username, password string) error {
+	args := map[string]any{"alt-speed-time-enabled": false, "alt-speed-enabled": false}
+	if _, err := transmissionCall(ctx, baseURL, username, password, "session-set", args); err != nil {
+		return fmt.Errorf("turning off the scheduled times: %w", err)
+	}
+	return nil
+}
+
+// transmissionUnlimited stands in for no limit in alternative speed, which
+// has no on/off per direction: 0 there stops all traffic. In kB/s, so 10
+// GB/s.
+const transmissionUnlimited = 10_000_000
+
+func transmissionAlternativeRate(kbps int64) int64 {
+	if kbps <= 0 {
+		return transmissionUnlimited
+	}
+	return transmissionRate(kbps)
+}
+
+// SetAlternative sets everything in one call.
+func (Transmission) SetAlternative(ctx context.Context, baseURL, username, password string, normal Limits, alternative *Limits) error {
+	args := transmissionLimits(normal.DownloadKBps, normal.UploadKBps)
+	args["alt-speed-enabled"] = alternative != nil
+	if alternative != nil {
+		args["alt-speed-down"] = transmissionAlternativeRate(alternative.DownloadKBps)
+		args["alt-speed-up"] = transmissionAlternativeRate(alternative.UploadKBps)
+	}
+	if _, err := transmissionCall(ctx, baseURL, username, password, "session-set", args); err != nil {
+		return fmt.Errorf("setting speed limits: %w", err)
+	}
+	return nil
 }
 
 // transmissionCall performs one RPC, completing the session-id

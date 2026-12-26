@@ -18,12 +18,14 @@
   --good:var(--at-good);
   --warn:var(--at-warn);
   --critical:var(--at-critical);
+  --schedule:var(--at-schedule);
 
   /* Tinted state fills — 16% of the state color, the pill recipe */
   --fill-good:color-mix(in srgb, var(--good) 16%, transparent);
   --fill-warn:color-mix(in srgb, var(--warn) 16%, transparent);
   --fill-critical:color-mix(in srgb, var(--critical) 16%, transparent);
   --fill-accent:color-mix(in srgb, var(--accent) 16%, transparent);
+  --fill-schedule:color-mix(in srgb, var(--schedule) 16%, transparent);
   --fill-neutral:color-mix(in srgb, var(--text) 10%, transparent);
   --glow-good:0 0 0 3px color-mix(in srgb, var(--good) 25%, transparent);
   --glow-warn:0 0 0 3px color-mix(in srgb, var(--warn) 25%, transparent);

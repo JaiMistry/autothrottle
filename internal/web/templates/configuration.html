@@ -128,7 +128,7 @@
     <button class="at-btn at-btn--sm" data-updatebtn hx-get="/configuration/update-check" hx-target="#update-check" hx-swap="innerHTML"
             {{if eq .State "checking"}}disabled{{end}}>{{if eq .State "failed"}}Try again{{else}}Check for updates{{end}}</button>
     {{if .Download}}<a class="at-btn at-btn--sm at-btn--primary" href="{{.Download}}" rel="noreferrer">Download installer</a>
-    {{else}}<a class="at-btn at-btn--sm {{if eq .State "available"}}at-btn--primary{{else}}at-btn--ghost{{end}}"
+    {{else}}<a class="at-btn at-btn--sm{{if eq .State "available"}} at-btn--primary{{end}}"
        href="https://github.com/JaiMistry/autothrottle/releases" target="_blank" rel="noreferrer">{{if eq .State "available"}}View release{{else}}Releases{{end}}</a>{{end}}
   </span>
 </div>{{end}}
@@ -231,7 +231,7 @@
     <h3 class="at-dialog-title">Delete {{.Name}}?</h3>
     <p class="at-dialog-body">{{.Body}}</p>
     <div class="at-dialog-actions">
-      <button class="at-btn at-btn--ghost" type="button" onclick="document.getElementById('{{.ID}}').close()">Cancel</button>
+      <button class="at-btn" type="button" onclick="document.getElementById('{{.ID}}').close()">Cancel</button>
       <form method="post" action="{{.Action}}">
         <input type="hidden" name="csrf_token" value="{{.CSRF}}">
         <button class="at-btn at-btn--danger" type="submit">Delete</button>
@@ -319,7 +319,7 @@
 
 {{/* The label carries the state; the hover card only repeats it.
      Args: Tone, Label, Detail */}}
-{{define "statusdot"}}<span class="at-st" id="{{.ID}}" tabindex="0" data-tone="{{.Dot.Tone}}" data-label="{{.Dot.Label}}" data-detail="{{.Dot.Detail}}" aria-label="{{.Dot.Label}}. {{.Dot.Detail}}"><span class="at-st-dot" aria-hidden="true"></span></span>{{end}}
+{{define "statusdot"}}<span class="at-st" id="{{.ID}}" tabindex="0" data-tone="{{.Dot.Tone}}" data-caution="{{.Dot.Caution}}" data-label="{{.Dot.Label}}" data-detail="{{.Dot.Detail}}" aria-label="{{.Dot.Label}}. {{.Dot.Detail}}"><span class="at-st-dot" aria-hidden="true"></span><svg class="at-st-caution" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4.8 3.6 19.2h16.8z"/><path d="M12 9.8v4.1"/><path d="M12 16.9v.1"/></svg></span>{{end}}
 
 {{/* Each dot and session count by id, for app.js to merge in place. */}}
 {{define "connectionstatus"}}
@@ -329,9 +329,9 @@
 
 {{define "sheetbody"}}{{$csrf := .CSRFToken}}
 <div class="at-sheet-bar">
-  {{if and (eq .Sheet "server") .EditMediaServerID}}<button type="button" class="at-btn at-btn--critical" onclick="document.getElementById('del-ms-{{.EditMediaServerID}}').showModal()">Delete</button>{{end}}
-  {{if and (eq .Sheet "downloader") .EditDownloaderID}}<button type="button" class="at-btn at-btn--critical" onclick="document.getElementById('del-dl-{{.EditDownloaderID}}').showModal()">Delete</button>{{end}}
-  <button type="button" class="at-btn at-btn--ghost" data-sheet-close>Close</button>
+  {{if and (eq .Sheet "server") .EditMediaServerID}}<button type="button" class="at-btn at-btn--danger" onclick="document.getElementById('del-ms-{{.EditMediaServerID}}').showModal()">Delete</button>{{end}}
+  {{if and (eq .Sheet "downloader") .EditDownloaderID}}<button type="button" class="at-btn at-btn--danger" onclick="document.getElementById('del-dl-{{.EditDownloaderID}}').showModal()">Delete</button>{{end}}
+  <button type="button" class="at-btn" data-sheet-close>Close</button>
 </div>
 <div id="sheet-error"></div>
 {{if eq .Sheet "server"}}{{template "serverform" .}}
@@ -406,18 +406,90 @@
         <button type="submit" class="at-btn at-btn--primary" data-submit disabled>{{if .EditMediaServerID}}Save changes{{else}}Add media server{{end}}</button>
         <button type="button" class="at-btn" data-testbtn hx-post="/configuration/media-servers/test" hx-include="#ms-form"
                 hx-target="#ms-form-test" hx-swap="innerHTML" hx-disabled-elt="this"><span class="at-btn-idle">Test connection</span><span class="at-btn-busy">Testing…</span></button>
-        {{if .EditMediaServerID}}<button type="button" class="at-btn at-btn--ghost" data-sheet-close>Cancel</button>{{end}}
       </div>
       <div id="ms-form-test"></div>
     </form>
   </section>
 {{end}}
 
+{{/* One for each client that has it, so its hint names the client.
+     Args: Type, Label, On, Shown */}}
+{{define "altspeed"}}<label class="at-check-label" data-types="{{.Type}}"{{if not .Shown}} hidden{{end}}>
+        <input class="at-checkbox" type="checkbox" name="use_alt_speed" {{if .On}}checked{{end}}{{if not .Shown}} disabled{{end}}>
+        <span class="at-check-text">
+          <span>Use alternative speed while <span class="at-nowrap">throttling<span class="at-hint">
+            <button type="button" class="at-hint-dot" aria-label="Shows the alternative speed icon within {{.Label}} when throttling. Leave off to only change global speeds." aria-describedby="hint-alt-{{.Type}}">?</button>
+            <span class="at-hint-anchor"><span class="at-hint-bubble" id="hint-alt-{{.Type}}" role="tooltip">Shows the alternative speed icon within {{.Label}} when throttling. Leave off to only change global speeds.</span></span>
+          </span></span></span>
+        </span>
+      </label>{{end}}
+
+{{/* schedule.js builds this from the JSON, and keeps the hidden field, which
+     is what Save stores. Empty, as without the script, keeps what is saved. */}}
+{{define "schedulesection"}}<fieldset class="at-sched" data-schedule>
+        <legend class="at-sched-legend">Schedule</legend>
+        <input type="hidden" name="windows" value="">
+        <script type="application/json">{{.}}</script>
+        <template data-rates>
+          <span class="at-rate at-rate--unlimited" data-unlimited>Unlimited</span>
+          <span class="at-rate" data-pair>{{- "" -}}
+            <span class="at-rate-leg at-rate-leg--up" data-leg="up">{{template "ratearrow" dict "Dir" "up" "Size" 13}}0<span class="at-rate-unit">KB/s</span></span>{{- "" -}}
+            <span class="at-rate-sep" aria-hidden="true">/</span>{{- "" -}}
+            <span class="at-rate-leg at-rate-leg--down" data-leg="down">{{template "ratearrow" dict "Dir" "down" "Size" 13}}0<span class="at-rate-unit">KB/s</span></span>{{- "" -}}
+          </span>
+        </template>
+        <template data-editor>
+          <div class="at-sched-editor">
+            <div class="at-sched-lockwrap"><div class="at-sched-lock" data-f="lock">
+              <label class="at-field"><span class="at-field-label">Name</span>
+                <input class="at-input" type="text" maxlength="60" autocomplete="off" data-f="name">
+                <span class="at-field-hint">Shown on the Dashboard while this window is in force</span></label>
+              <div class="at-field"><span class="at-field-label">Days</span>
+                <div class="at-sched-picker" role="group" aria-label="Days" data-f="days"></div>
+                <span class="at-field-hint">Choose which days this schedule applies to</span></div>
+              <div class="at-sched-stream"><span class="at-field-label">While someone's streaming</span>
+                <div class="at-tabs at-tabs--sm" role="tablist" aria-label="While someone's streaming">
+                  <button type="button" class="at-tab" role="tab" data-f="throttle">Throttle</button>
+                  <button type="button" class="at-tab" role="tab" data-f="none">Don't throttle</button>
+                </div></div>
+              <div class="at-sched-times">
+                <label class="at-field"><span class="at-field-label">Start</span><input class="at-input at-input--mono" type="time" data-f="start"></label>
+                <label class="at-field"><span class="at-field-label">End</span><input class="at-input at-input--mono" type="time" data-f="end"><span class="at-field-hint" data-f="endhint" hidden></span></label>
+              </div>
+              <fieldset class="at-ratepair">
+                <legend class="at-ratepair-legend at-ratepair-legend--default">Rates in this schedule</legend>
+                <div class="at-ratepair-grid">
+                  <label class="at-ratefield"><span class="at-ratefield-label">Upload</span>
+                    <span class="at-ratebox"><span class="at-ratebox-arrow" data-dir="up" aria-hidden="true">{{template "ratearrow" dict "Dir" "up" "Size" 14}}</span><input type="number" min="0" data-f="u"><span class="at-ratebox-suffix" data-f="uunit"></span></span></label>
+                  <label class="at-ratefield"><span class="at-ratefield-label">Download</span>
+                    <span class="at-ratebox"><span class="at-ratebox-arrow" aria-hidden="true">{{template "ratearrow" dict "Dir" "down" "Size" 14}}</span><input type="number" min="0" data-f="d"><span class="at-ratebox-suffix" data-f="dunit"></span></span></label>
+                </div>
+              </fieldset>
+              <span class="at-sched-error" role="alert" data-f="error" hidden></span>
+            </div></div>
+            <div class="at-sched-actions">
+              <button type="button" class="at-btn at-btn--primary" data-f="save"></button>
+              <button type="button" class="at-btn" data-f="cancel">Cancel</button>
+            </div>
+          </div>
+        </template>
+        <template id="at-tpl-schedbox">
+          <div class="at-testresult" role="status"><div class="at-testresult-head">
+            <span data-flag="testing">{{template "statusflag" dict "Tone" "neutral" "Icon" "connecting" "Label" "" "Size" "sm"}}</span>
+            <span data-flag="critical">{{template "statusflag" dict "Tone" "critical" "Icon" "unreachable" "Label" "" "Size" "sm"}}</span>
+          </div></div>
+        </template>
+      </fieldset>{{end}}
+
+{{/* A save whose connection test failed: the panel on what is now stored,
+     and the tables behind it. */}}
+{{define "savedunreachable"}}{{template "sheetbody" .}}{{template "connections" .}}{{end}}
+
 {{define "downloaderform"}}{{$csrf := .CSRFToken}}
   <section class="at-card at-formcard">
     <header class="at-card-head"><h2 class="at-card-title">{{if .EditDownloaderID}}Edit download client{{else}}Add a download client{{end}}</h2></header>
-    <form method="post" action="/configuration/downloaders" id="dl-form" data-require="name,url"{{if .EditDownloaderID}} data-editing{{end}}{{if .EditDownloader.HasCredential}} data-hascredential="1"{{end}} class="at-stack"
-          hx-post="/configuration/downloaders" hx-target="#sheet-error" hx-swap="innerHTML">
+    <form method="post" action="/configuration/downloaders" id="dl-form" data-require="name,url" data-savetests{{if .EditDownloaderID}} data-editing{{end}}{{if .EditDownloader.HasCredential}} data-hascredential="1"{{end}} class="at-stack"
+          hx-post="/configuration/downloaders" hx-target="#sheet-error" hx-swap="innerHTML" hx-disabled-elt="find [data-submit], find [data-testbtn]">
       <input type="hidden" name="csrf_token" value="{{$csrf}}">
       {{if .EditDownloaderID}}<input type="hidden" name="id" value="{{.EditDownloaderID}}">{{end}}
       <label class="at-field"><span class="at-field-label">Name</span>
@@ -453,6 +525,9 @@
         "NoteHintOn" (eq .EditDownloader.Type "transmission")
         "Warn" "Both throttled rates are 0 (unlimited), so throttling won't slow this client. Set at least one."
         "WarnOn" (and (eq .EditDownloader.BackupDownloadLimit 0) (eq .EditDownloader.BackupUploadLimit 0))}}
+      {{template "altspeed" dict "Type" "qbittorrent" "Label" "qBittorrent" "On" (and .EditDownloader.AlternativeSpeed (eq .EditDownloader.Type "qbittorrent")) "Shown" (or (eq .EditDownloader.Type "qbittorrent") (not .EditDownloaderID))}}
+      {{template "altspeed" dict "Type" "transmission" "Label" "Transmission" "On" (and .EditDownloader.AlternativeSpeed (eq .EditDownloader.Type "transmission")) "Shown" (eq .EditDownloader.Type "transmission")}}
+      {{template "schedulesection" .Schedule}}
       <label class="at-check-label">
         <input class="at-checkbox" type="checkbox" name="enabled" {{if .EditDownloader.Enabled}}checked{{end}}>
         <span class="at-check-text"><span>Enabled</span></span>
@@ -461,9 +536,8 @@
         <button type="submit" class="at-btn at-btn--primary" data-submit disabled>{{if .EditDownloaderID}}Save changes{{else}}Add downloader{{end}}</button>
         <button type="button" class="at-btn" data-testbtn hx-post="/configuration/downloaders/test" hx-include="#dl-form"
                 hx-target="#dl-form-test" hx-swap="innerHTML" hx-disabled-elt="this"><span class="at-btn-idle">Test connection</span><span class="at-btn-busy">Testing…</span></button>
-        {{if .EditDownloaderID}}<button type="button" class="at-btn at-btn--ghost" data-sheet-close>Cancel</button>{{end}}
       </div>
-      <div id="dl-form-test"></div>
+      <div id="dl-form-test">{{with .SaveTest}}{{template "testresult" .}}{{end}}</div>
     </form>
   </section>
 {{end}}

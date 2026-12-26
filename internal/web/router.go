@@ -156,6 +156,8 @@ func (s *Server) Router() http.Handler {
 	protected.HandleFunc("POST /configuration/media-servers/{id}/test", s.testMediaServerByID)
 	protected.HandleFunc("POST /configuration/downloaders", s.saveDownloader)
 	protected.HandleFunc("POST /configuration/downloaders/test", s.testDownloaderForm)
+	protected.HandleFunc("POST /configuration/downloaders/scheduler/check", s.checkScheduler)
+	protected.HandleFunc("POST /configuration/downloaders/scheduler/off", s.turnOffScheduler)
 	protected.HandleFunc("POST /configuration/downloaders/{id}/delete", s.deleteDownloader)
 	protected.HandleFunc("POST /configuration/downloaders/{id}/test", s.testDownloaderByID)
 	protected.HandleFunc("POST /configuration/mappings/set", s.setMapping)

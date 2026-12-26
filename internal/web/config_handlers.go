@@ -18,6 +18,7 @@ import (
 	"github.com/JaiMistry/autothrottle/internal/credential"
 	"github.com/JaiMistry/autothrottle/internal/crypto"
 	"github.com/JaiMistry/autothrottle/internal/db"
+	"github.com/JaiMistry/autothrottle/internal/schedule"
 )
 
 const testConnectionTimeout = 10 * time.Second
@@ -45,6 +46,7 @@ type downloaderView struct {
 	HasCredential                            bool
 	DefaultDownloadLimit, DefaultUploadLimit int64
 	BackupDownloadLimit, BackupUploadLimit   int64
+	AlternativeSpeed                         bool
 	Enabled                                  bool
 	Dot                                      statusDot
 }
@@ -55,18 +57,20 @@ type statusDot struct {
 	Tone   string // good | warn | critical | faint
 	Label  string
 	Detail string
+	// Caution draws a caution triangle in the dot's place.
+	Caution bool
 }
 
 func (s *Server) serverDot(ms db.MediaServer, sessions int) statusDot {
 	switch {
 	case !ms.Enabled:
-		return statusDot{"faint", "Disabled", "Not watched for playback"}
+		return statusDot{Tone: "faint", Label: "Disabled", Detail: "Not watched for playback"}
 	case s.watchers != nil && !s.watchers.Running(ms.ID):
-		return statusDot{"critical", "Unreachable", "Unable to connect"}
+		return statusDot{Tone: "critical", Label: "Unreachable", Detail: "Unable to connect"}
 	case sessions > 0:
-		return statusDot{"good", "Connected", count(sessions, "active session", "active sessions")}
+		return statusDot{Tone: "good", Label: "Connected", Detail: count(sessions, "active session", "active sessions")}
 	default:
-		return statusDot{"good", "Connected", "No activity detected"}
+		return statusDot{Tone: "good", Label: "Connected", Detail: "No activity detected"}
 	}
 }
 
@@ -75,17 +79,22 @@ func (s *Server) serverDot(ms db.MediaServer, sessions int) statusDot {
 func (s *Server) downloaderDot(dl db.Downloader) statusDot {
 	switch state := s.scheduler.State(dl.ID); {
 	case !dl.Enabled:
-		return statusDot{"faint", "Disabled", "Excluded from throttling"}
+		return statusDot{Tone: "faint", Label: "Disabled", Detail: "Excluded from throttling"}
 	case state.Failure != "":
-		return statusDot{"critical", "Unreachable", "Unable to connect"}
+		return statusDot{Tone: "critical", Label: "Unreachable", Detail: "Unable to connect"}
 	case !state.Known:
-		return statusDot{"faint", "Unknown", "State not resolved yet"}
+		return statusDot{Tone: "faint", Label: "Unknown", Detail: "State not resolved yet"}
 	case s.scheduler.Paused():
-		return statusDot{"good", "Default rates", "Throttling disabled"}
+		return statusDot{Tone: "good", Label: "Default rates", Detail: "Throttling disabled"}
 	case state.Throttled:
-		return statusDot{"warn", "Throttled", state.Cause + " is playing"}
+		return statusDot{Tone: "warn", Label: "Throttled", Detail: state.Cause + " is playing"}
+	case state.Conflict:
+		return statusDot{Tone: "critical", Caution: true, Label: "Schedule not applied",
+			Detail: clients.SchedulerCopyFor(dl.Type).Label + "'s own scheduler is on. Select Edit to fix it."}
+	case state.Window != "":
+		return statusDot{Tone: "good", Label: state.Window, Detail: windowRule(state, time.Now())}
 	default:
-		return statusDot{"good", "Default rates", "Nothing mapped is playing"}
+		return statusDot{Tone: "good", Label: "Default rates", Detail: "Nothing mapped is playing"}
 	}
 }
 
@@ -125,6 +134,8 @@ type configPageData struct {
 	FormError         string
 	Sheet             string // drawer contents: "server", "downloader", or "" when shut
 	OOB               bool   // render the Connections tables for an out-of-band swap
+	Schedule          schedulePanel
+	SaveTest          *testResultView // a save's connection test, when it failed
 }
 
 func toMediaServerView(ms db.MediaServer) mediaServerView {
@@ -156,6 +167,7 @@ func (s *Server) toDownloaderView(dl db.Downloader) downloaderView {
 		DefaultUploadLimit:   dl.DefaultUploadLimit,
 		BackupDownloadLimit:  dl.BackupDownloadLimit,
 		BackupUploadLimit:    dl.BackupUploadLimit,
+		AlternativeSpeed:     dl.AlternativeSpeed,
 		Enabled:              dl.Enabled,
 	}
 }
@@ -265,6 +277,9 @@ func (s *Server) fillSheet(data *configPageData, sheet string, id int64) bool {
 	// New entries start enabled, and named after their default type.
 	data.EditMediaServer = mediaServerView{Name: "Plex", Enabled: true}
 	data.EditDownloader = downloaderView{Name: "qBittorrent", Enabled: true}
+	if sheet == "downloader" {
+		data.Schedule = s.schedulePanel(id)
+	}
 	if id == 0 {
 		return true
 	}
@@ -543,6 +558,10 @@ func sameOrigin(a, b string) bool {
 
 // probe runs one connection test and writes its result.
 func (s *Server) probe(w http.ResponseWriter, r *http.Request, kind probeKind, target, okMessage string, test func(context.Context) error) {
+	s.writeTestResult(w, s.runProbe(w, r, kind, target, okMessage, test))
+}
+
+func (s *Server) runProbe(w http.ResponseWriter, r *http.Request, kind probeKind, target, okMessage string, test func(context.Context) error) testResult {
 	// The server's write timeout runs from the request's start and is no
 	// longer than a test may take, so a slow test's answer would be cut off.
 	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(testConnectionTimeout + probeWriteMargin))
@@ -551,16 +570,14 @@ func (s *Server) probe(w http.ResponseWriter, r *http.Request, kind probeKind, t
 	started := time.Now()
 	err := test(ctx)
 	if caveat := (*clients.Caveat)(nil); errors.As(err, &caveat) {
-		s.writeTestResult(w, testResult{OK: true, Target: target, Message: okMessage, Hint: caveat.Note, Elapsed: time.Since(started)})
-		return
+		return testResult{OK: true, Target: target, Message: okMessage, Hint: caveat.Note, Elapsed: time.Since(started)}
 	}
 	if err != nil {
 		elapsed := time.Since(started)
 		field, hint := classifyProbeError(kind, err, elapsed)
-		s.writeTestResult(w, testResult{Target: target, Message: clients.Redact(err).Error(), Fields: field, Hint: hint, Elapsed: elapsed})
-		return
+		return testResult{Target: target, Message: clients.Redact(err).Error(), Fields: field, Hint: hint, Elapsed: elapsed}
 	}
-	s.writeTestResult(w, testResult{OK: true, Target: target, Message: okMessage, Elapsed: time.Since(started)})
+	return testResult{OK: true, Target: target, Message: okMessage, Elapsed: time.Since(started)}
 }
 
 func (s *Server) testMediaServerForm(w http.ResponseWriter, r *http.Request) {
@@ -651,6 +668,7 @@ func (s *Server) saveDownloader(w http.ResponseWriter, r *http.Request) {
 	}
 
 	credentialEncrypted := sql.NullString{}
+	var windows []schedule.Window
 	if id != 0 {
 		existing, err := s.db.GetDownloader(id)
 		if err != nil {
@@ -659,6 +677,11 @@ func (s *Server) saveDownloader(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		credentialEncrypted = existing.CredentialEncrypted
+		if windows, err = s.db.DownloaderWindows(id); err != nil {
+			slog.Error("loading time windows for update", "error", err)
+			http.Error(w, "internal error", http.StatusInternalServerError)
+			return
+		}
 	}
 	switch {
 	case r.FormValue("clear_credentials") == "on":
@@ -697,6 +720,15 @@ func (s *Server) saveDownloader(w http.ResponseWriter, r *http.Request) {
 		rates[i] = n
 	}
 
+	// Without the field (no script to fill it in), what is saved stands.
+	if raw := r.FormValue("windows"); raw != "" {
+		var problem string
+		if windows, problem = parseWindows(raw); problem != "" {
+			s.renderConfigError(w, r, problem)
+			return
+		}
+	}
+
 	dl := db.Downloader{
 		ID:                   id,
 		Name:                 name,
@@ -707,28 +739,60 @@ func (s *Server) saveDownloader(w http.ResponseWriter, r *http.Request) {
 		DefaultUploadLimit:   rates[1],
 		BackupDownloadLimit:  rates[2],
 		BackupUploadLimit:    rates[3],
+		AlternativeSpeed:     r.FormValue("use_alt_speed") == "on" && clients.HasAlternativeSpeed(dlType),
 		Enabled:              enabled,
 	}
 
-	var err error
-	if id == 0 {
-		var newID int64
-		newID, err = s.db.CreateDownloader(dl)
-		if err == nil {
-			if seedErr := s.db.EnableMappingsForDownloader(newID); seedErr != nil {
-				slog.Error("seeding mappings for new downloader", "error", seedErr)
-			}
-		}
-	} else {
-		err = s.db.UpdateDownloader(dl)
-	}
+	savedID, err := s.db.SaveDownloader(dl, windows)
 	if err != nil {
 		slog.Error("saving downloader", "error", err)
 		http.Error(w, "internal error", http.StatusInternalServerError)
 		return
 	}
+	if id == 0 {
+		if err := s.db.EnableMappingsForDownloader(savedID); err != nil {
+			slog.Error("seeding mappings for new downloader", "error", err)
+		}
+	}
+	if r.Header.Get("HX-Request") != "true" {
+		s.applyConfigChange(false)
+		s.savedConnection(w, r)
+		return
+	}
+
+	// It is stored either way, and tested before anything is applied, so a
+	// wrong password reaches the client once, not once for each.
+	result := s.runProbe(w, r, downloaderProbe(dlType), rawURL, "Successfully connected.", func(ctx context.Context) error {
+		username, password, err := credential.Decrypt(s.encryptionKey, credentialEncrypted.String)
+		if err != nil {
+			return err
+		}
+		return clients.TestDownloader(ctx, dlType, rawURL, username, password)
+	})
 	s.applyConfigChange(false)
-	s.savedConnection(w, r)
+	if result.OK {
+		s.savedConnection(w, r)
+		return
+	}
+	s.savedUnreachable(w, r, savedID, result)
+}
+
+// savedUnreachable answers a save whose connection test failed: the panel
+// stays open on what is now stored, with the result under its buttons.
+func (s *Server) savedUnreachable(w http.ResponseWriter, r *http.Request, id int64, result testResult) {
+	data, err := s.buildConfigPageData(r, "connections")
+	if err != nil || !s.fillSheet(&data, "downloader", id) {
+		slog.Error("rebuilding the panel after save", "error", err)
+		http.Error(w, "internal error", http.StatusInternalServerError)
+		return
+	}
+	view := result.view()
+	data.SaveTest, data.OOB = &view, true
+	// The state it had was with its old details.
+	data.Schedule.Connected = false
+	w.Header().Set("HX-Retarget", "#sheet-body")
+	w.Header().Set("HX-Reswap", "innerHTML")
+	s.renderFragment(w, "configuration", "savedunreachable", data)
 }
 
 func (s *Server) deleteDownloader(w http.ResponseWriter, r *http.Request) {
@@ -906,6 +970,11 @@ func (s *Server) writeTestResult(w http.ResponseWriter, res testResult) {
 	if res.Elapsed > 0 && res.Elapsed < minTestDuration {
 		time.Sleep(minTestDuration - res.Elapsed)
 	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	s.renderFragment(w, "configuration", "testresult", res.view())
+}
+
+func (res testResult) view() testResultView {
 	view := testResultView{
 		State: "failed", Tone: "critical", Icon: "unreachable", Label: "Failed",
 		Target: res.Target, Detail: res.Message, Hint: res.Hint, Fields: res.Fields, Dismissable: true,
@@ -917,6 +986,5 @@ func (s *Server) writeTestResult(w http.ResponseWriter, res testResult) {
 	if res.Elapsed > 0 {
 		view.Elapsed = testSeconds(res.Elapsed)
 	}
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	s.renderFragment(w, "configuration", "testresult", view)
+	return view
 }

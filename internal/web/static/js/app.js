@@ -86,7 +86,47 @@
     if (e.target.closest("[data-sheet-close]")) setSheet(false);
   });
   document.body.addEventListener("htmx:afterSwap", function (e) {
-    if (e.detail.target && e.detail.target.id === "sheet-body") setSheet(true);
+    if (!e.detail.target || e.detail.target.id !== "sheet-body") return;
+    var sheet = document.getElementById("sheet");
+    var result = sheet.querySelector("#dl-form-test .at-testresult");
+    // A save whose test failed: the form comes back as saved, still open.
+    if (sheet.classList.contains("open") && result) {
+      showResult(result);
+      var save = sheet.querySelector("[data-submit]");
+      if (save) save.focus({ preventScroll: true });
+      return;
+    }
+    setSheet(true);
+  });
+  function showResult(box) {
+    var still = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    box.scrollIntoView({ block: "nearest", behavior: still ? "auto" : "smooth" });
+  }
+  // A save refused before its test ran leaves no "Testing…" behind.
+  document.body.addEventListener("htmx:afterSwap", function (e) {
+    if (!e.detail.target || e.detail.target.id !== "sheet-error") return;
+    var testing = document.querySelector('#dl-form-test .at-testresult[data-state="testing"]');
+    if (testing) testing.remove();
+    e.detail.target.scrollIntoView({ block: "nearest" });
+  });
+  // A test's answer lands under the buttons, which may be below the fold.
+  document.body.addEventListener("htmx:afterSwap", function (e) {
+    var box = e.detail.target && /-form-test$/.test(e.detail.target.id) && e.detail.target.firstElementChild;
+    if (box) showResult(box);
+  });
+
+  // A hint near the panel's right edge is nudged left to fit inside it.
+  ["mouseover", "focusin"].forEach(function (type) {
+    document.addEventListener(type, function (e) {
+      var hint = e.target.closest && e.target.closest(".at-ratepair-legend .at-hint");
+      if (!hint || hint.contains(e.relatedTarget)) return;
+      var anchor = hint.querySelector(".at-hint-anchor");
+      anchor.style.left = "";
+      var box = hint.closest(".at-sheet") || document.documentElement;
+      var edge = box.getBoundingClientRect().left + box.clientLeft + box.clientWidth;
+      var over = anchor.getBoundingClientRect().right - (edge - 12);
+      if (over > 0) anchor.style.left = (-6 - Math.ceil(over)) + "px";
+    });
   });
   document.body.addEventListener("at-sheet-close", function () { setSheet(false); });
 
@@ -132,7 +172,7 @@
       var el = fresh.id && document.getElementById(fresh.id);
       if (!el) return;
       if (fresh.classList.contains("at-st")) {
-        ["data-tone", "data-label", "data-detail", "aria-label"].forEach(function (a) {
+        ["data-tone", "data-caution", "data-label", "data-detail", "aria-label"].forEach(function (a) {
           if (el.getAttribute(a) !== fresh.getAttribute(a)) el.setAttribute(a, fresh.getAttribute(a));
         });
         var tip = document.querySelector(".at-st-tip.on");
@@ -589,7 +629,9 @@
     form.querySelectorAll("[data-keep-hint]").forEach(function (hint) {
       hint.textContent = moved ? "Enter it again for the new address or username." : "Leave blank to keep the existing value.";
     });
-    var ok = !!form.querySelector('.at-testresult[data-state="connected"]') ||
+    // A downloader is stored either way, and tested as it's saved.
+    var ok = form.hasAttribute("data-savetests") ||
+      !!form.querySelector('.at-testresult[data-state="connected"]') ||
       (form.hasAttribute("data-editing") && formValues(form) === form.__savedValues);
     require.split(",").forEach(function (need) {
       if (need === "credential") {
@@ -633,6 +675,7 @@
     });
     return pairs.join("&");
   }
+  window.atFormValues = formValues; // schedule.js goes by the same ones
 
   // A new entry is named after its type until someone types a name.
   document.addEventListener("change", function (e) {
@@ -825,6 +868,7 @@
   // nothing in on a transport failure or a non-2xx.
   function testRequestFailed(e, why) {
     var elt = e.detail && e.detail.elt;
+    if (elt && elt.matches("form[data-savetests]")) elt = elt.querySelector("[data-testbtn]");
     if (!elt || !elt.matches("[data-testbtn]")) return;
     var sel = elt.getAttribute("hx-target");
     var box = sel && document.querySelector(sel);
@@ -854,6 +898,12 @@
     var path = (e.detail.requestConfig && e.detail.requestConfig.path) || "";
     if (elt.closest("[data-testtarget], form") && /\/test$/.test(path)) {
       showTesting(elt);
+      return;
+    }
+    // Saving a downloader tests it too.
+    if (elt.matches("form[data-savetests]") && path === elt.getAttribute("hx-post")) {
+      document.getElementById("sheet-error").replaceChildren();
+      showTesting(elt.querySelector("[data-testbtn]"));
       return;
     }
     // Likewise the update check, which waits on GitHub.

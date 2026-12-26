@@ -35,6 +35,7 @@ AutoThrottle slows your download clients while playback is detected on your medi
 - **Pause-aware:** A paused stream stays throttled until a 30-minute timeout.
 - **Local playback exemption:** Streams on your own network can be ignored, so only remote connections count.
 - **Audio exemption:** Music, audiobooks and podcasts can be ignored, since they barely use any bandwidth.
+- **Schedules:** Give a download client different speeds at different times, such as unlimited overnight.
 - **Mappings:** Control which media servers throttle which download clients.
 - **Restart/crash-safe:** Rates are reapplied on startup, so nothing stays stuck slow.
 - **Throttle history:** A 7- and 30-day heatmap of when your downloads were held back.
@@ -57,6 +58,12 @@ AutoThrottle holds a live connection to each server, and playback is detected in
 
 While any server mapped to a download client has a stream that counts, that client runs at the assigned throttled rates. When playback has ended, default rates for that client are restored.
 
+### Schedules
+
+A download client can have time windows, each with its own days, times and rates. Outside every window, default rates apply. Each window also says what happens while someone's streaming: **Throttle** uses the throttled rates as usual, but never raises a window that's already slower, and **Don't throttle** leaves the window's rates alone. Times follow the `TZ` setting.
+
+qBittorrent, Transmission and Deluge have their own schedulers, which would keep undoing AutoThrottle's, so theirs has to be off. AutoThrottle checks before you add a window and every minute after, and can turn it off for you. If someone turns it back on, the Dashboard says the schedule isn't applied until it's off again. Playback still throttles in the meantime.
+
 ### Pauses
 
 A paused stream stays throttled, since the viewer is usually coming back. But servers keep paused sessions open for hours, so a stream that hasn't resumed for 30 minutes stops counting until playback is detected again. That clock also survives a restart of AutoThrottle.
@@ -71,7 +78,7 @@ If a download client can't be reached, AutoThrottle keeps retrying, sooner at fi
 
 ### Overriding it
 
-Disable throttling puts every client back to its default rates straight away and keeps them there, even across restarts, until you resume. On Windows, Exit in the tray icon also restores default rates before AutoThrottle stops.
+Disable throttling puts every client back to its default rates straight away and keeps them there, even across restarts, until you resume. Schedules wait too. On Windows, Exit in the tray icon also restores default rates before AutoThrottle stops.
 
 </details>
 

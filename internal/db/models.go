@@ -25,8 +25,11 @@ type Downloader struct {
 	CredentialEncrypted                      sql.NullString
 	DefaultDownloadLimit, DefaultUploadLimit int64 // KB/s, 0 = unlimited
 	BackupDownloadLimit, BackupUploadLimit   int64
-	Enabled                                  bool
-	CreatedAt, UpdatedAt                     string
+	// AlternativeSpeed throttles through the client's alternative speed
+	// limits, switching them on while throttled.
+	AlternativeSpeed     bool
+	Enabled              bool
+	CreatedAt, UpdatedAt string
 }
 
 type Mapping struct {
@@ -43,6 +46,9 @@ type Event struct {
 	Level                                  string // info, warn, error
 	Message                                string
 	MappingID, MediaServerID, DownloaderID sql.NullInt64
+	// WindowName is the time window it is about, kept as text so the line
+	// outlives the window.
+	WindowName sql.NullString
 }
 
 // --- media servers ---
@@ -103,13 +109,20 @@ func (d *DB) DeleteMediaServer(id int64) error {
 
 // --- downloaders ---
 
-func (d *DB) CreateDownloader(dl Downloader) (int64, error) {
-	res, err := d.conn.Exec(
+func (d *DB) CreateDownloader(dl Downloader) (int64, error) { return createDownloader(d.conn, dl) }
+
+// execer is the database or a transaction on it.
+type execer interface {
+	Exec(query string, args ...any) (sql.Result, error)
+}
+
+func createDownloader(db execer, dl Downloader) (int64, error) {
+	res, err := db.Exec(
 		`INSERT INTO downloaders (name, type, url, credential_encrypted,
-		 default_download_limit, default_upload_limit, backup_download_limit, backup_upload_limit, enabled)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		 default_download_limit, default_upload_limit, backup_download_limit, backup_upload_limit, use_alt_speed, enabled)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		dl.Name, dl.Type, dl.URL, dl.CredentialEncrypted,
-		dl.DefaultDownloadLimit, dl.DefaultUploadLimit, dl.BackupDownloadLimit, dl.BackupUploadLimit, dl.Enabled,
+		dl.DefaultDownloadLimit, dl.DefaultUploadLimit, dl.BackupDownloadLimit, dl.BackupUploadLimit, dl.AlternativeSpeed, dl.Enabled,
 	)
 	if err != nil {
 		return 0, err
@@ -120,7 +133,7 @@ func (d *DB) CreateDownloader(dl Downloader) (int64, error) {
 func (d *DB) ListDownloaders() ([]Downloader, error) {
 	rows, err := d.conn.Query(
 		`SELECT id, name, type, url, credential_encrypted, default_download_limit, default_upload_limit,
-		 backup_download_limit, backup_upload_limit, enabled, created_at, updated_at FROM downloaders ORDER BY name COLLATE NOCASE`)
+		 backup_download_limit, backup_upload_limit, use_alt_speed, enabled, created_at, updated_at FROM downloaders ORDER BY name COLLATE NOCASE`)
 	if err != nil {
 		return nil, err
 	}
@@ -130,7 +143,7 @@ func (d *DB) ListDownloaders() ([]Downloader, error) {
 	for rows.Next() {
 		var dl Downloader
 		if err := rows.Scan(&dl.ID, &dl.Name, &dl.Type, &dl.URL, &dl.CredentialEncrypted,
-			&dl.DefaultDownloadLimit, &dl.DefaultUploadLimit, &dl.BackupDownloadLimit, &dl.BackupUploadLimit,
+			&dl.DefaultDownloadLimit, &dl.DefaultUploadLimit, &dl.BackupDownloadLimit, &dl.BackupUploadLimit, &dl.AlternativeSpeed,
 			&dl.Enabled, &dl.CreatedAt, &dl.UpdatedAt); err != nil {
 			return nil, err
 		}
@@ -143,21 +156,23 @@ func (d *DB) GetDownloader(id int64) (Downloader, error) {
 	var dl Downloader
 	err := d.conn.QueryRow(
 		`SELECT id, name, type, url, credential_encrypted, default_download_limit, default_upload_limit,
-		 backup_download_limit, backup_upload_limit, enabled, created_at, updated_at FROM downloaders WHERE id = ?`, id,
+		 backup_download_limit, backup_upload_limit, use_alt_speed, enabled, created_at, updated_at FROM downloaders WHERE id = ?`, id,
 	).Scan(&dl.ID, &dl.Name, &dl.Type, &dl.URL, &dl.CredentialEncrypted,
-		&dl.DefaultDownloadLimit, &dl.DefaultUploadLimit, &dl.BackupDownloadLimit, &dl.BackupUploadLimit,
+		&dl.DefaultDownloadLimit, &dl.DefaultUploadLimit, &dl.BackupDownloadLimit, &dl.BackupUploadLimit, &dl.AlternativeSpeed,
 		&dl.Enabled, &dl.CreatedAt, &dl.UpdatedAt)
 	return dl, err
 }
 
-func (d *DB) UpdateDownloader(dl Downloader) error {
-	_, err := d.conn.Exec(
+func (d *DB) UpdateDownloader(dl Downloader) error { return updateDownloader(d.conn, dl) }
+
+func updateDownloader(db execer, dl Downloader) error {
+	_, err := db.Exec(
 		`UPDATE downloaders SET name = ?, type = ?, url = ?, credential_encrypted = ?,
 		 default_download_limit = ?, default_upload_limit = ?, backup_download_limit = ?, backup_upload_limit = ?,
-		 enabled = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ?`,
+		 use_alt_speed = ?, enabled = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ?`,
 		dl.Name, dl.Type, dl.URL, dl.CredentialEncrypted,
 		dl.DefaultDownloadLimit, dl.DefaultUploadLimit, dl.BackupDownloadLimit, dl.BackupUploadLimit,
-		dl.Enabled, dl.ID,
+		dl.AlternativeSpeed, dl.Enabled, dl.ID,
 	)
 	return err
 }
@@ -213,14 +228,14 @@ func (d *DB) InsertEvent(e Event) error {
 func (d *DB) insertEvent(e Event) error {
 	if e.OccurredAt == "" {
 		_, err := d.conn.Exec(
-			`INSERT INTO events (level, message, mapping_id, media_server_id, downloader_id) VALUES (?, ?, ?, ?, ?)`,
-			e.Level, e.Message, e.MappingID, e.MediaServerID, e.DownloaderID,
+			`INSERT INTO events (level, message, mapping_id, media_server_id, downloader_id, window_name) VALUES (?, ?, ?, ?, ?, ?)`,
+			e.Level, e.Message, e.MappingID, e.MediaServerID, e.DownloaderID, e.WindowName,
 		)
 		return err
 	}
 	_, err := d.conn.Exec(
-		`INSERT INTO events (occurred_at, level, message, mapping_id, media_server_id, downloader_id) VALUES (?, ?, ?, ?, ?, ?)`,
-		e.OccurredAt, e.Level, e.Message, e.MappingID, e.MediaServerID, e.DownloaderID,
+		`INSERT INTO events (occurred_at, level, message, mapping_id, media_server_id, downloader_id, window_name) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+		e.OccurredAt, e.Level, e.Message, e.MappingID, e.MediaServerID, e.DownloaderID, e.WindowName,
 	)
 	return err
 }

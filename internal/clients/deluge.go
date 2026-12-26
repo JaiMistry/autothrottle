@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/cookiejar"
+	"slices"
 	"strings"
 )
 
@@ -62,6 +63,52 @@ func SetDelugeLimits(ctx context.Context, baseURL, password string, downloadLimi
 		return fmt.Errorf("setting speed limits: %w", err)
 	}
 	return nil
+}
+
+// delugeScheduler is the plugin that slows or pauses Deluge by the hour.
+const delugeScheduler = "Scheduler"
+
+// SchedulerOn reports whether the Scheduler plugin is enabled.
+func (Deluge) SchedulerOn(ctx context.Context, baseURL, _, password string) (bool, error) {
+	s, err := delugeConnect(ctx, baseURL, password)
+	if err != nil {
+		return false, err
+	}
+	return delugeSchedulerEnabled(ctx, s)
+}
+
+// TurnOffScheduler disables the plugin, its grid kept. Some releases
+// leave a session it paused for a red hour paused, so that is resumed.
+func (Deluge) TurnOffScheduler(ctx context.Context, baseURL, _, password string) error {
+	s, err := delugeConnect(ctx, baseURL, password)
+	if err != nil {
+		return err
+	}
+	on, err := delugeSchedulerEnabled(ctx, s)
+	if err != nil || !on {
+		return err
+	}
+	var colour string
+	if err := s.decode(ctx, &colour, "scheduler.get_state"); err != nil {
+		return err
+	}
+	if _, err := s.call(ctx, "core.disable_plugin", delugeScheduler); err != nil {
+		return fmt.Errorf("disabling the Scheduler plugin: %w", err)
+	}
+	if colour == "Red" {
+		if _, err := s.call(ctx, "core.resume_session"); err != nil {
+			return fmt.Errorf("resuming Deluge after its Scheduler paused it: %w", err)
+		}
+	}
+	return nil
+}
+
+func delugeSchedulerEnabled(ctx context.Context, s *delugeSession) (bool, error) {
+	var plugins []string
+	if err := s.decode(ctx, &plugins, "core.get_enabled_plugins"); err != nil {
+		return false, err
+	}
+	return slices.Contains(plugins, delugeScheduler), nil
 }
 
 func delugeRate(kbps int64) int64 {

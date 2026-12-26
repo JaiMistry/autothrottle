@@ -17,6 +17,7 @@ import (
 	"github.com/JaiMistry/autothrottle/internal/credential"
 	"github.com/JaiMistry/autothrottle/internal/db"
 	"github.com/JaiMistry/autothrottle/internal/live"
+	"github.com/JaiMistry/autothrottle/internal/schedule"
 	"github.com/JaiMistry/autothrottle/internal/settings"
 )
 
@@ -64,20 +65,57 @@ type Scheduler struct {
 	// cancelTurn stops the resolve in progress, for an exit.
 	cancelTurn context.CancelFunc
 
-	// limiterFor is a field so tests can substitute a fake client.
+	// conflict is the downloaders whose own scheduler is on, so their time
+	// windows aren't applied.
+	conflict map[int64]bool
+	// wake tells RunClock what it waits for may have changed.
+	wake chan struct{}
+
+	// Fields so tests can substitute a fake client.
 	limiterFor func(downloaderType string) clients.RateLimiter
+	speederFor func(downloaderType string) clients.AlternativeSpeeder
+	switchFor  func(downloaderType string) clients.SchedulerSwitch
+	now        func() time.Time
 }
 
 type appliedState struct {
-	throttled                  bool
-	downloadLimit, uploadLimit int64
+	throttled bool
+	limits    clients.Limits // in force
+	base      clients.Limits // in force once nothing is playing
 
 	cause   string // the media server that caused it
 	failure string // the last apply error, verbatim
 
+	// alternative: throttled through the client's alternative speed. After
+	// a failure, that it may still be on.
+	alternative bool
+	// stale: the client was changed behind this, so it is sent again.
+	stale bool
+
+	windowState
+
 	// downloader is the row it was applied with, so a downloader deleted
 	// while throttled can still be restored.
 	downloader db.Downloader
+}
+
+// windowState is how a downloader's time windows stand.
+type windowState struct {
+	// windowed: it has some, whether or not it is in one.
+	windowed bool
+	// window is the one whose hours it is, when scheduled, and inWindow
+	// whether its rates apply: not while the client's own scheduler is on.
+	window    schedule.Occurrence
+	scheduled bool
+	inWindow  bool
+	// suppressed is the server playing without throttling, as the window says.
+	suppressed string
+	// then is what follows it: "Default rates", or the window that starts
+	// as it ends.
+	then string
+	// next is the one that starts next, when waiting.
+	next    schedule.Occurrence
+	waiting bool
 }
 
 // DownloaderState is one downloader's live state, for the Dashboard.
@@ -91,6 +129,18 @@ type DownloaderState struct {
 	UploadKBps   int64
 	Failure      string
 	Known        bool
+	// Window is the time window in force, until Until. Suppressed is the
+	// server playing without throttling because the window says so.
+	Window     string
+	Until      time.Time
+	Suppressed string
+	// Then is what follows the window: "Default rates" or another window.
+	Then string
+	// Next is the window that starts next, at NextAt, while none is.
+	Next   string
+	NextAt time.Time
+	// Conflict: the client's own scheduler is on, so no window is applied.
+	Conflict bool
 }
 
 func New(database *db.DB, encryptionKey []byte, store *settings.Store) *Scheduler {
@@ -105,7 +155,12 @@ func New(database *db.DB, encryptionKey []byte, store *settings.Store) *Schedule
 		releaseAt:     make(map[int64]time.Time),
 		restoreDelay:  settings.RestoreDelay,
 		turn:          make(chan struct{}, 1),
+		conflict:      make(map[int64]bool),
+		wake:          make(chan struct{}, 1),
 		limiterFor:    clients.RateLimiterFor,
+		speederFor:    clients.AlternativeSpeederFor,
+		switchFor:     clients.SchedulerSwitchFor,
+		now:           time.Now,
 		// Persisted, so a restart does not silently re-enable throttling.
 		paused: store.Paused(),
 	}
@@ -266,15 +321,23 @@ func (s *Scheduler) State(downloaderID int64) DownloaderState {
 	defer s.mu.Unlock()
 	state, known := s.applied[downloaderID]
 	_, holding := s.releaseAt[downloaderID]
-	return DownloaderState{
+	out := DownloaderState{
 		Throttled:    state.throttled,
 		Holding:      holding,
 		Cause:        state.cause,
-		DownloadKBps: state.downloadLimit,
-		UploadKBps:   state.uploadLimit,
+		DownloadKBps: state.limits.DownloadKBps,
+		UploadKBps:   state.limits.UploadKBps,
 		Failure:      state.failure,
 		Known:        known,
+		Conflict:     s.conflict[downloaderID],
 	}
+	if state.inWindow {
+		out.Window, out.Until, out.Then, out.Suppressed = state.window.Name, state.window.Until, state.then, state.suppressed
+	}
+	if state.waiting {
+		out.Next, out.NextAt = state.next.Name, state.next.From
+	}
+	return out
 }
 
 // ClearSessions drops a server's sessions and re-resolves, for when its
@@ -506,6 +569,37 @@ type resolution struct {
 	throttled       bool
 	causeServerName string
 	causeServerID   int64 // for the log's cause tags
+
+	windowState
+	conflict bool
+	paused   bool
+	at       time.Time // when it was decided
+}
+
+// settle has the time window whose hours it is take effect, unless the
+// client's own scheduler is on: then playback alone decides.
+func (r *resolution) settle(conflict bool) {
+	r.conflict = conflict
+	r.inWindow = r.scheduled && !conflict
+	if r.throttled && r.inWindow && !r.window.Throttle {
+		r.throttled, r.suppressed = false, r.causeServerName
+	}
+}
+
+// limits are the rates in force, and base those once nothing is playing.
+// Throttling inside a window never raises its rates.
+func (r *resolution) limits() (limits, base clients.Limits) {
+	dl := r.downloader
+	base = clients.Limits{DownloadKBps: dl.DefaultDownloadLimit, UploadKBps: dl.DefaultUploadLimit}
+	throttled := clients.Limits{DownloadKBps: dl.BackupDownloadLimit, UploadKBps: dl.BackupUploadLimit}
+	if r.inWindow {
+		base = clients.Limits{DownloadKBps: r.window.DownloadKBps, UploadKBps: r.window.UploadKBps}
+		throttled = throttled.Lower(base)
+	}
+	if r.throttled {
+		return throttled, base
+	}
+	return base, base
 }
 
 // resolve decides every downloader's state and applies it, once any
@@ -553,6 +647,12 @@ func (s *Scheduler) decideAndApply(ctx context.Context) {
 		return
 	}
 
+	windows, err := s.db.ListWindows()
+	if err != nil {
+		slog.Error("scheduler: listing time windows", "error", err)
+		return
+	}
+
 	// A disabled server's sessions never count, even if some survive.
 	msNameByID := make(map[int64]string, len(mediaServers))
 	for _, ms := range mediaServers {
@@ -572,7 +672,7 @@ func (s *Scheduler) decideAndApply(ctx context.Context) {
 
 	s.mu.Lock()
 	paused := s.paused || s.exiting
-	now := time.Now()
+	now := s.now()
 	var toApply []resolution
 	for _, dl := range downloaders {
 		if !dl.Enabled {
@@ -612,17 +712,38 @@ func (s *Scheduler) decideAndApply(ctx context.Context) {
 			}
 			throttled, causeServerName = true, prev.cause
 		}
-		toApply = append(toApply, resolution{
+		r := resolution{
 			downloader:      dl,
 			throttled:       throttled,
 			causeServerName: causeServerName,
 			causeServerID:   causeServerID,
-		})
+			paused:          paused,
+			at:              now,
+		}
+		r.windowed = len(windows[dl.ID]) > 0
+		if !r.windowed {
+			delete(s.conflict, dl.ID)
+		} else if !paused {
+			r.window, r.scheduled = schedule.Active(windows[dl.ID], now)
+			if !r.scheduled {
+				r.next, r.waiting = schedule.Next(windows[dl.ID], now)
+			} else if after, ok := schedule.Active(windows[dl.ID], r.window.Until); ok {
+				r.then = after.Name
+			} else {
+				r.then = "Default rates"
+			}
+		}
+		r.settle(s.conflict[dl.ID])
+		if !r.throttled {
+			delete(s.releaseAt, dl.ID)
+		}
+		toApply = append(toApply, r)
 	}
 
 	// Forget downloaders that are gone or off, so re-enabling one
-	// re-applies its rates from scratch. One left throttled, or in a state
-	// a failure left unknown, gets its default rates back first.
+	// re-applies its rates from scratch. One left throttled or at a time
+	// window's rates, or in a state a failure left unknown, gets its
+	// default rates back first.
 	kept := make(map[int64]bool, len(toApply))
 	for _, r := range toApply {
 		kept[r.downloader.ID] = true
@@ -636,16 +757,21 @@ func (s *Scheduler) decideAndApply(ctx context.Context) {
 		if kept[id] {
 			continue
 		}
-		if prev.throttled || prev.failure != "" {
+		if prev.throttled || prev.inWindow || prev.failure != "" {
 			dl, exists := stored[id]
 			if !exists {
 				dl = prev.downloader
 			}
 			if dl.URL != "" {
-				toRestore = append(toRestore, removal{downloader: dl, deleted: !exists})
+				toRestore = append(toRestore, removal{downloader: dl, deleted: !exists, alternative: prev.alternative})
 			}
 		}
 		delete(s.applied, id)
+	}
+	for id := range s.conflict {
+		if !kept[id] {
+			delete(s.conflict, id)
+		}
 	}
 	for id := range s.releaseAt {
 		if !kept[id] {
@@ -667,6 +793,10 @@ func (s *Scheduler) decideAndApply(ctx context.Context) {
 	}
 	s.recordThrottlePeriod()
 	live.Notify(s.notify, live.Dashboard)
+	select {
+	case s.wake <- struct{}{}:
+	default:
+	}
 }
 
 // recordThrottlePeriod opens or closes the throttle period when
@@ -718,69 +848,146 @@ func (s *Scheduler) ThrottlingSince() (since time.Time, ok bool) {
 }
 
 func (s *Scheduler) applyState(ctx context.Context, r resolution) {
-	dl, throttled, causeServerName, causeServerID := r.downloader, r.throttled, r.causeServerName, r.causeServerID
-	downloadLimit, uploadLimit := dl.DefaultDownloadLimit, dl.DefaultUploadLimit
-	message := fmt.Sprintf("restored default rate for %s (nothing mapped is playing)", dl.Name)
+	dl := r.downloader
 	s.mu.Lock()
-	if s.exiting {
-		message = fmt.Sprintf("restored default rate for %s (AutoThrottle is exiting)", dl.Name)
-	}
+	prev, known := s.applied[dl.ID]
+	exiting := s.exiting
 	s.mu.Unlock()
-	if throttled {
-		downloadLimit, uploadLimit = dl.BackupDownloadLimit, dl.BackupUploadLimit
-		message = fmt.Sprintf("throttled %s because %s is playing", dl.Name, causeServerName)
+
+	// A window's rates are about to go out: look whether the client's own
+	// scheduler was turned back on since the last look.
+	already := known && prev.failure == "" && prev.inWindow && prev.window.Window == r.window.Window
+	if r.inWindow && !r.throttled && !already {
+		on, err := s.SchedulerOn(ctx, dl)
+		if err != nil {
+			s.recordFailure(dl, prev, nil, fmt.Sprintf("couldn't check %s's own scheduler: %v", dl.Name, clients.Redact(err)))
+			return
+		}
+		if on {
+			s.setConflict(dl, true)
+			if r.suppressed != "" {
+				r.throttled, r.suppressed = true, ""
+			}
+			r.settle(true)
+		}
 	}
+
+	limits, base := r.limits()
 	want := appliedState{
-		throttled:     throttled,
-		downloadLimit: downloadLimit,
-		uploadLimit:   uploadLimit,
-		cause:         causeServerName,
-		downloader:    dl,
+		throttled:   r.throttled,
+		limits:      limits,
+		base:        base,
+		alternative: r.throttled && dl.AlternativeSpeed && s.speederFor(dl.Type) != nil,
+		windowState: r.windowState,
+		downloader:  dl,
+	}
+	if r.throttled {
+		want.cause = r.causeServerName
 	}
 
 	s.mu.Lock()
-	prev, known := s.applied[dl.ID]
 	// A recorded failure is never "the same state": it must retry. Nor is
 	// a client reached another way: it may not be the one that has them.
 	moved := known && !sameConnection(prev.downloader, dl)
-	if known && prev.throttled == want.throttled &&
-		prev.downloadLimit == want.downloadLimit &&
-		prev.uploadLimit == want.uploadLimit &&
-		prev.cause == want.cause && prev.failure == "" && !moved {
-		s.mu.Unlock()
-		return
-	}
+	same := known && prev.failure == "" && !moved && !prev.stale &&
+		prev.throttled == want.throttled && prev.limits == want.limits &&
+		prev.alternative == want.alternative && (!want.alternative || prev.base == want.base) && prev.cause == want.cause &&
+		prev.inWindow == want.inWindow && (!want.inWindow || prev.window.Window == want.window.Window)
 	// Recorded before the call, so the Dashboard shows where it's going;
 	// a failure below replaces it.
 	s.applied[dl.ID] = want
 	s.mu.Unlock()
 
-	// After a failure the client's state is unknown, so name it in full.
-	if known && prev.failure == "" && prev.throttled == throttled {
-		message = fmt.Sprintf("updated rate limits for %s", dl.Name)
-		if moved {
-			message = fmt.Sprintf("reapplied rate limits to %s (its connection settings changed)", dl.Name)
+	if !same {
+		// With time windows its alternative speed is left even if it wasn't
+		// AutoThrottle's doing: a schedule of its own, turned off by hand in
+		// the middle of slowing it, leaves it on.
+		if err := s.send(ctx, dl, base, limits, want.alternative, prev.alternative || want.windowed); err != nil {
+			s.recordFailure(dl, prev, &want, err.Error())
+			return
+		}
+		if message, window := r.message(prev, known, moved, exiting, limits); message != "" {
+			s.event(db.Event{
+				Level:         "info",
+				Message:       message,
+				DownloaderID:  sql.NullInt64{Int64: dl.ID, Valid: true},
+				MediaServerID: sql.NullInt64{Int64: r.causeServerID, Valid: r.causeServerID != 0 && window == ""},
+				WindowName:    sql.NullString{String: window, Valid: window != ""},
+			})
 		}
 	}
-
-	if err := s.send(ctx, dl, downloadLimit, uploadLimit); err != nil {
-		s.recordFailure(dl, prev.failure, err.Error())
-		return
-	}
-
-	if err := s.db.InsertEvent(db.Event{
-		Level:         "info",
-		Message:       message,
-		DownloaderID:  sql.NullInt64{Int64: dl.ID, Valid: true},
-		MediaServerID: sql.NullInt64{Int64: causeServerID, Valid: causeServerID != 0},
-	}); err != nil {
-		slog.Error("scheduler: recording event", "error", err)
+	if r.suppressed != "" && prev.suppressed == "" {
+		s.event(db.Event{
+			Level:        "info",
+			Message:      fmt.Sprintf("%s not throttled: %s says don't throttle", dl.Name, r.window.Name),
+			DownloaderID: sql.NullInt64{Int64: dl.ID, Valid: true},
+			WindowName:   sql.NullString{String: r.window.Name, Valid: true},
+		})
 	}
 	// The period, and the Dashboard's timer, start with the first client
 	// throttled, not once the slowest has answered. The end of the resolve
 	// tells the Dashboard about everything else.
-	if throttled && s.recordThrottlePeriod() {
+	if !same && r.throttled && s.recordThrottlePeriod() {
 		live.Notify(s.notify, live.Dashboard)
+	}
+}
+
+// justStarted is how soon after its start a window's line says "started";
+// later, it was only then able to apply.
+const justStarted = 2 * time.Minute
+
+// message is the log line for a change that was just sent, and the time
+// window it is about, if it is about one. It is empty when another line
+// has said it.
+func (r *resolution) message(prev appliedState, known, moved, exiting bool, limits clients.Limits) (message, window string) {
+	name, now := r.downloader.Name, r.window
+	// After a failure the client's state is unknown, so name it in full.
+	fresh := !known || prev.failure != ""
+	sameWindow := prev.inWindow == r.inWindow && (!r.inWindow || prev.window.Name == now.Name || prev.window.From.Equal(now.From))
+	ended := !fresh && prev.inWindow && !r.inWindow && !r.conflict && !r.paused
+	throttled := fmt.Sprintf("throttled %s because %s is playing", name, r.causeServerName)
+	switch {
+	case !fresh && prev.throttled == r.throttled && sameWindow:
+		switch {
+		case moved:
+			return fmt.Sprintf("reapplied rate limits to %s (its connection settings changed)", name), ""
+		case prev.stale:
+			return "", ""
+		}
+		return "updated rate limits for " + name, ""
+	case exiting:
+		return fmt.Sprintf("restored default rate for %s (AutoThrottle is exiting)", name), ""
+	case r.throttled && ended:
+		return fmt.Sprintf("%s ended for %s: throttled because %s is playing", prev.window.Name, name, r.causeServerName), prev.window.Name
+	case r.throttled && !fresh && prev.throttled && r.inWindow:
+		return fmt.Sprintf("%s started for %s: throttled because %s is playing", now.Name, name, r.causeServerName), now.Name
+	case r.throttled && !fresh && prev.throttled:
+		return "updated rate limits for " + name, ""
+	case r.throttled:
+		return throttled, ""
+	case r.inWindow && !fresh && sameWindow:
+		return fmt.Sprintf("restored %s's %s rate (nothing mapped is playing)", name, now.Name), now.Name
+	case r.inWindow:
+		verb := "applied %s to %s: %s until %s"
+		if r.at.Sub(now.From) < justStarted {
+			verb = "%s started for %s: %s until %s"
+		}
+		return fmt.Sprintf(verb, now.Name, name, limits, schedule.Clock(now.End)), now.Name
+	case ended:
+		return fmt.Sprintf("%s ended for %s: back to Default", prev.window.Name, name), prev.window.Name
+	case !fresh && prev.inWindow && r.conflict:
+		return "", ""
+	case !fresh && prev.inWindow:
+		return fmt.Sprintf("restored default rate for %s (throttling is disabled)", name), ""
+	}
+	return fmt.Sprintf("restored default rate for %s (nothing mapped is playing)", name), ""
+}
+
+// event records an event. A failure is only logged: losing a line must
+// never stop throttling.
+func (s *Scheduler) event(e db.Event) {
+	if err := s.db.InsertEvent(e); err != nil {
+		slog.Error("scheduler: recording event", "error", err)
 	}
 }
 
@@ -791,28 +998,40 @@ func sameConnection(a, b db.Downloader) bool {
 	return a.Type == b.Type && a.URL == b.URL && a.CredentialEncrypted == b.CredentialEncrypted
 }
 
-// send pushes a rate pair to a downloader's client. Its error is the
-// message to show.
-func (s *Scheduler) send(ctx context.Context, dl db.Downloader, downloadLimit, uploadLimit int64) error {
+// send puts a downloader's client at limits, base being its ordinary
+// ones. alternative sends limits as its alternative speed instead and
+// switches to it; leave switches back from it if it is on. The error is
+// the message to show.
+func (s *Scheduler) send(ctx context.Context, dl db.Downloader, base, limits clients.Limits, alternative, leave bool) error {
 	username, password, err := credential.Decrypt(s.encryptionKey, dl.CredentialEncrypted.String)
 	if err != nil {
 		return fmt.Errorf("reading credential for %s: %v", dl.Name, err)
 	}
-	limiter := s.limiterFor(dl.Type)
-	if limiter == nil {
-		return fmt.Errorf("no rate-limit support for downloader type %q (%s)", dl.Type, dl.Name)
+	if speeder := s.speederFor(dl.Type); speeder != nil && (dl.AlternativeSpeed || leave) {
+		normal, second := limits, (*clients.Limits)(nil)
+		if alternative {
+			normal, second = base, &limits
+		}
+		err = speeder.SetAlternative(ctx, dl.URL, username, password, normal, second)
+	} else {
+		limiter := s.limiterFor(dl.Type)
+		if limiter == nil {
+			return fmt.Errorf("no rate-limit support for downloader type %q (%s)", dl.Type, dl.Name)
+		}
+		err = limiter.SetLimits(ctx, dl.URL, username, password, limits.DownloadKBps, limits.UploadKBps)
 	}
-	if err := limiter.SetLimits(ctx, dl.URL, username, password, downloadLimit, uploadLimit); err != nil {
+	if err != nil {
 		return fmt.Errorf("failed to apply rate limits to %s: %v", dl.Name, clients.Redact(err))
 	}
 	return nil
 }
 
 // removal is a downloader turned off or deleted while AutoThrottle had it
-// throttled, or didn't know its state.
+// throttled or at a time window's rates, or didn't know its state.
 type removal struct {
-	downloader db.Downloader
-	deleted    bool
+	downloader  db.Downloader
+	deleted     bool
+	alternative bool // its alternative speed may be on
 }
 
 // restoreRemoved puts a removed downloader's default rates back, once:
@@ -829,7 +1048,8 @@ func (s *Scheduler) restoreRemoved(ctx context.Context, r removal) {
 		Message:      fmt.Sprintf("restored default rate for %s (%s)", dl.Name, why),
 		DownloaderID: sql.NullInt64{Int64: dl.ID, Valid: !r.deleted},
 	}
-	if err := s.send(ctx, dl, dl.DefaultDownloadLimit, dl.DefaultUploadLimit); err != nil {
+	limits := clients.Limits{DownloadKBps: dl.DefaultDownloadLimit, UploadKBps: dl.DefaultUploadLimit}
+	if err := s.send(ctx, dl, limits, limits, false, r.alternative); err != nil {
 		slog.Warn("scheduler: restoring a removed downloader", "downloader_id", dl.ID, "error", err)
 		event.Level = "warn"
 		event.Message = fmt.Sprintf("couldn't restore the default rate for %s after %s: %v", dl.Name, why, err)
@@ -840,15 +1060,19 @@ func (s *Scheduler) restoreRemoved(ctx context.Context, r removal) {
 }
 
 // recordFailure marks a downloader failing, so the next resolve retries
-// and it reads Unreachable, never Normal. previous is its failure before
-// this attempt: applyState has already overwritten it.
-func (s *Scheduler) recordFailure(dl db.Downloader, previous, message string) {
+// and it reads Unreachable, never Normal. prev is its state before this
+// attempt, and tried the one it was being put into, nil if nothing was sent.
+func (s *Scheduler) recordFailure(dl db.Downloader, prev appliedState, tried *appliedState, message string) {
 	slog.Error("scheduler: applying throttle state", "downloader_id", dl.ID, "error", message)
 	s.mu.Lock()
-	s.applied[dl.ID] = appliedState{failure: message, downloader: dl}
+	s.applied[dl.ID] = appliedState{
+		failure:     message,
+		downloader:  dl,
+		alternative: prev.alternative || tried != nil && tried.alternative,
+	}
 	s.mu.Unlock()
 	// Logged once per outage, not once per retry.
-	if previous == message {
+	if prev.failure == message {
 		return
 	}
 	if err := s.db.InsertEvent(db.Event{

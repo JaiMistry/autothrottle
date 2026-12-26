@@ -1,3 +1,6 @@
+-- Every table as of v1.2.2, the first step in upgrade.go. Frozen: change a
+-- table with a step of its own there, never here.
+
 CREATE TABLE IF NOT EXISTS media_servers (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     name TEXT NOT NULL,
