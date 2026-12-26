@@ -17,8 +17,8 @@ func TestOpenAddsTheAudioSettingOff(t *testing.T) {
 	}
 	// Without the line ending: a Windows checkout has CRLFs.
 	column := "skip_audio_playback INTEGER NOT NULL DEFAULT 0,"
-	old := strings.Replace(schemaSQL, column, "", 1)
-	if old == schemaSQL {
+	old := strings.Replace(baselineSQL, column, "", 1)
+	if old == baselineSQL {
 		t.Fatal("schema.sql's media_servers columns changed; update this test")
 	}
 	for _, stmt := range []string{
