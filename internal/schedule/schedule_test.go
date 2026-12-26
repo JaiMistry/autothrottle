@@ -1,223 +1,204 @@
 package schedule
 
 import (
+	"strings"
 	"testing"
 	"time"
 )
 
-// 2026-10-19 is a Monday.
-func at(day, hour, minute int) time.Time {
-	return time.Date(2026, 10, day, hour, minute, 0, 0, time.UTC)
+const only = Days(1)
+
+func on(days ...time.Weekday) (d Days) {
+	for _, day := range days {
+		d |= only << day
+	}
+	return d
 }
 
-func hm(hour, minute int) int { return hour*60 + minute }
-
-func TestDaysString(t *testing.T) {
-	for _, tc := range []struct {
-		days Days
-		want string
-	}{
-		{EveryDay, "Every day"},
-		{Weekdays, "Weekdays"},
-		{Weekends, "Weekends"},
-		{1<<time.Monday | 1<<time.Wednesday | 1<<time.Sunday, "Mon, Wed, Sun"},
-		{0, "No days"},
-	} {
-		if got := tc.days.String(); got != tc.want {
-			t.Errorf("%07b: got %q, want %q", tc.days, got, tc.want)
-		}
-	}
-}
-
-func TestCovers(t *testing.T) {
-	night := Window{Days: EveryDay, Start: hm(23, 0), End: hm(7, 0)}
-	work := Window{Days: Weekdays, Start: hm(9, 0), End: hm(17, 0)}
-	saturdayNight := Window{Days: 1 << time.Saturday, Start: hm(22, 0), End: hm(2, 0)}
-	allMonday := Window{Days: 1 << time.Monday, Start: 0, End: 0}
-	mondayFromSeven := Window{Days: 1 << time.Monday, Start: hm(7, 0), End: hm(7, 0)}
-
-	for _, tc := range []struct {
-		name string
-		w    Window
-		t    time.Time
-		want bool
-	}{
-		{"night, before it", night, at(19, 22, 59), false},
-		{"night, its first minute", night, at(19, 23, 0), true},
-		{"night, past midnight", night, at(20, 3, 0), true},
-		{"night, its last minute", night, at(20, 6, 59), true},
-		{"night, as it ends", night, at(20, 7, 0), false},
-		{"work, on a weekday", work, at(21, 12, 0), true},
-		{"work, on a Saturday", work, at(24, 12, 0), false},
-		{"work, at its end", work, at(21, 17, 0), false},
-		{"Saturday night, Saturday", saturdayNight, at(24, 23, 0), true},
-		{"Saturday night, into Sunday", saturdayNight, at(25, 1, 30), true},
-		{"Saturday night, Sunday evening", saturdayNight, at(25, 23, 0), false},
-		{"Saturday night, Friday into Saturday", saturdayNight, at(24, 1, 0), false},
-		{"all Monday, midnight", allMonday, at(19, 0, 0), true},
-		{"all Monday, last minute", allMonday, at(19, 23, 59), true},
-		{"all Monday, Tuesday", allMonday, at(20, 0, 0), false},
-		{"Monday from seven, Tuesday morning", mondayFromSeven, at(20, 6, 59), true},
-		{"Monday from seven, Monday morning", mondayFromSeven, at(19, 6, 59), false},
-	} {
-		if got := tc.w.Covers(tc.t); got != tc.want {
-			t.Errorf("%s: got %v, want %v", tc.name, got, tc.want)
-		}
-	}
-}
-
-func TestEndsAfter(t *testing.T) {
-	night := Window{Days: EveryDay, Start: hm(23, 0), End: hm(7, 0)}
-	if got, want := night.EndsAfter(at(19, 23, 30)), at(20, 7, 0); !got.Equal(want) {
-		t.Errorf("before midnight: got %v, want %v", got, want)
-	}
-	if got, want := night.EndsAfter(at(20, 2, 0)), at(20, 7, 0); !got.Equal(want) {
-		t.Errorf("after midnight: got %v, want %v", got, want)
-	}
-	if got := night.EndsAfter(at(20, 12, 0)); !got.IsZero() {
-		t.Errorf("outside: got %v, want zero", got)
-	}
-}
-
-func TestActive(t *testing.T) {
-	windows := []Window{
-		{ID: 1, Days: EveryDay, Start: hm(0, 0), End: hm(7, 0)},
-		{ID: 2, Days: Weekdays, Start: hm(9, 0), End: hm(17, 0)},
-	}
-	if w, ok := Active(windows, at(21, 10, 0)); !ok || w.ID != 2 {
-		t.Errorf("weekday morning: got %v %v, want window 2", w.ID, ok)
-	}
-	if _, ok := Active(windows, at(21, 8, 0)); ok {
-		t.Error("between windows: want none")
-	}
-	if _, ok := Active(nil, at(21, 8, 0)); ok {
-		t.Error("no windows: want none")
-	}
-}
-
-func TestNextChange(t *testing.T) {
-	windows := []Window{
-		{Days: EveryDay, Start: hm(23, 0), End: hm(7, 0)},
-		{Days: Weekdays, Start: hm(9, 0), End: hm(17, 0)},
-	}
-	for _, tc := range []struct {
-		name     string
-		from     time.Time
-		want     time.Time
-		windowed []Window
-	}{
-		{"inside the night, its end", at(20, 3, 0), at(20, 7, 0), windows},
-		{"between, the next start", at(20, 8, 0), at(20, 9, 0), windows},
-		{"at a boundary, the one after", at(20, 9, 0), at(20, 17, 0), windows},
-		{"Friday evening, the night", at(23, 18, 0), at(23, 23, 0), windows},
-		{"one weekly window, a week on", at(19, 12, 0), at(26, 9, 0),
-			[]Window{{Days: 1 << time.Monday, Start: hm(9, 0), End: hm(10, 0)}}},
-	} {
-		got, ok := NextChange(tc.windowed, tc.from)
-		if !ok || !got.Equal(tc.want) {
-			t.Errorf("%s: got %v %v, want %v", tc.name, got, ok, tc.want)
-		}
-	}
-	if _, ok := NextChange(nil, at(20, 3, 0)); ok {
-		t.Error("no windows: want no change")
-	}
-}
-
-// A window keeps its wall-clock hours across a daylight-saving change.
-func TestDaylightSaving(t *testing.T) {
-	ny, err := time.LoadLocation("America/New_York")
+func losAngeles(t *testing.T) *time.Location {
+	t.Helper()
+	loc, err := time.LoadLocation("America/Los_Angeles")
 	if err != nil {
-		t.Skip("no time zone database:", err)
+		t.Skip(err)
 	}
-	// Clocks went back an hour at 02:00 on Sunday 2026-11-01.
-	night := Window{Days: EveryDay, Start: hm(23, 0), End: hm(7, 0)}
-	from := time.Date(2026, 10, 31, 23, 30, 0, 0, ny)
-	end := night.EndsAfter(from)
-	if want := time.Date(2026, 11, 1, 7, 0, 0, 0, ny); !end.Equal(want) {
-		t.Errorf("end: got %v, want %v", end, want)
-	}
-	// Nine hours of elapsed time for an eight-hour window that night.
-	if got := end.Sub(time.Date(2026, 10, 31, 23, 0, 0, 0, ny)); got != 9*time.Hour {
-		t.Errorf("elapsed: got %v, want 9h", got)
-	}
-	next, ok := NextChange([]Window{night}, from)
-	if !ok || !next.Equal(end) {
-		t.Errorf("next change: got %v, want %v", next, end)
+	return loc
+}
+
+var (
+	night = Window{Name: "Night window", Days: EveryDay, Start: 0, End: 7 * 60}
+	work  = Window{Name: "Work hours", Days: Weekdays, Start: 9 * 60, End: 17 * 60, Throttle: true}
+	late  = Window{Name: "Late night", Days: on(time.Friday, time.Saturday), Start: 23 * 60, End: 7 * 60, Throttle: true}
+)
+
+func TestDaysReadAsOnThePage(t *testing.T) {
+	for d, want := range map[Days]string{
+		EveryDay: "Every day", Weekdays: "Weekdays", Weekends: "Weekends", 0: "No days",
+		on(time.Monday, time.Tuesday, time.Wednesday, time.Thursday):              "Mon–Thu",
+		on(time.Monday, time.Wednesday, time.Friday):                              "Mon, Wed, Fri",
+		on(time.Saturday, time.Friday):                                            "Fri, Sat",
+		on(time.Sunday):                                                           "Sun",
+		on(time.Friday, time.Saturday, time.Sunday, time.Monday):                  "Mon, Fri–Sun",
+		on(time.Tuesday, time.Wednesday, time.Friday, time.Saturday, time.Sunday): "Tue, Wed, Fri–Sun",
+	} {
+		if got := d.String(); got != want {
+			t.Errorf("%07b = %q, want %q", d, got, want)
+		}
 	}
 }
 
-func TestOverlap(t *testing.T) {
-	for _, tc := range []struct {
-		name    string
-		windows []Window
-		want    bool
+func TestTimesReadAsOnThePage(t *testing.T) {
+	for minutes, want := range map[int]string{0: "12:00 AM", 7 * 60: "7:00 AM", 12 * 60: "12:00 PM", 13*60 + 5: "1:05 PM", 1439: "11:59 PM", 1440: "12:00 AM"} {
+		if got := Clock(minutes); got != want {
+			t.Errorf("Clock(%d) = %q, want %q", minutes, got, want)
+		}
+	}
+	if got := night.Hours(); got != "12:00 AM–7:00 AM" {
+		t.Error(got)
+	}
+	if got := late.Hours(); got != "11:00 PM until 7:00 AM the next day" {
+		t.Error(got)
+	}
+}
+
+// 2026-12-25 is a Friday.
+func TestActive(t *testing.T) {
+	windows := []Window{work, late}
+	for at, want := range map[string]struct{ name, until string }{
+		"2026-12-25 08:59": {"", ""},
+		"2026-12-25 09:00": {"Work hours", "2026-12-25 17:00"},
+		"2026-12-25 16:59": {"Work hours", "2026-12-25 17:00"},
+		"2026-12-25 17:00": {"", ""},
+		"2026-12-25 23:00": {"Late night", "2026-12-26 07:00"},
+		"2026-12-26 06:59": {"Late night", "2026-12-26 07:00"},
+		"2026-12-26 07:00": {"", ""},
+		// Saturday's runs into Sunday; Sunday has none of its own.
+		"2026-12-27 03:00": {"Late night", "2026-12-27 07:00"},
+		"2026-12-27 23:30": {"", ""},
+	} {
+		now, _ := time.ParseInLocation("2006-01-02 15:04", at, time.UTC)
+		w, ok := Active(windows, now)
+		until := w.Until
+		if ok != (want.name != "") || w.Name != want.name || ok && until.Format("2006-01-02 15:04") != want.until {
+			t.Errorf("%s: %q until %v, want %+v", at, w.Name, until, want)
+		}
+	}
+}
+
+func TestSundayNightRunsIntoMonday(t *testing.T) {
+	sunday := Window{Name: "Sunday", Days: on(time.Sunday), Start: 22 * 60, End: 6 * 60}
+	monday := time.Date(2026, 12, 28, 5, 59, 0, 0, time.UTC)
+	if w, ok := Active([]Window{sunday}, monday); !ok || w.Name != "Sunday" {
+		t.Error("not in force early on Monday")
+	}
+	if got := Problem(Window{Name: "x", Days: on(time.Monday), Start: 5 * 60, End: 8 * 60}, []Window{sunday}); !strings.Contains(got, "Overlaps Sunday on Monday, 5:00 AM–6:00 AM.") {
+		t.Errorf("overlap into Monday: %q", got)
+	}
+}
+
+func TestNextAndNextChange(t *testing.T) {
+	windows := []Window{work, late}
+	for at, want := range map[string]struct{ next, start, change string }{
+		"2026-12-25 08:00": {"Work hours", "2026-12-25 09:00", "2026-12-25 09:00"},
+		"2026-12-25 09:00": {"Late night", "2026-12-25 23:00", "2026-12-25 17:00"},
+		"2026-12-25 23:00": {"Late night", "2026-12-26 23:00", "2026-12-26 07:00"},
+		// Past the weekend, to Monday.
+		"2026-12-27 07:00": {"Work hours", "2026-12-28 09:00", "2026-12-28 09:00"},
+	} {
+		now, _ := time.ParseInLocation("2006-01-02 15:04", at, time.UTC)
+		w, ok := Next(windows, now)
+		start := w.From
+		if !ok || w.Name != want.next || start.Format("2006-01-02 15:04") != want.start {
+			t.Errorf("%s: next %q at %v, want %+v", at, w.Name, start, want)
+		}
+		if change, ok := NextChange(windows, now); !ok || change.Format("2006-01-02 15:04") != want.change {
+			t.Errorf("%s: next change %v, want %s", at, change, want.change)
+		}
+	}
+	// A week round to the same window, from the moment it starts.
+	weekly := []Window{{Name: "w", Days: on(time.Friday), Start: 600, End: 660}}
+	now := time.Date(2026, 12, 25, 10, 0, 0, 0, time.UTC)
+	if w, ok := Next(weekly, now); !ok || w.From.Sub(now) != 7*24*time.Hour {
+		t.Errorf("next week's = %+v, %v", w, ok)
+	}
+	if _, ok := NextChange(nil, now); ok {
+		t.Error("a change with no windows")
+	}
+}
+
+// Windows that touch hand over at once: the change is one moment.
+func TestTouchingWindows(t *testing.T) {
+	morning := Window{Name: "Morning", Days: EveryDay, Start: 7 * 60, End: 9 * 60}
+	if got := Problem(morning, []Window{night, work}); got != "" {
+		t.Errorf("touching: %s", got)
+	}
+	seven := time.Date(2026, 12, 25, 7, 0, 0, 0, time.UTC)
+	if w, _ := Active([]Window{night, morning, work}, seven); w.Name != "Morning" {
+		t.Errorf("at 7:00 = %q", w.Name)
+	}
+}
+
+// Clocks go forward 2026-03-08 02:00 to 03:00 and back 2026-11-01 02:00 to
+// 01:00 in Los Angeles. A window starts and ends by the clock on the wall.
+func TestDaylightSaving(t *testing.T) {
+	loc := losAngeles(t)
+	when := func(s string) time.Time {
+		v, err := time.Parse("2006-01-02 15:04 MST -0700", s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return v.In(loc)
+	}
+	for name, c := range map[string]struct {
+		start, end int
+		day        time.Time
+		from, to   string
+		hours      float64
 	}{
-		{"apart", []Window{
-			{Days: EveryDay, Start: hm(0, 0), End: hm(7, 0)},
-			{Days: EveryDay, Start: hm(7, 0), End: hm(9, 0)},
-		}, false},
-		{"same hours, different days", []Window{
-			{Days: Weekdays, Start: hm(9, 0), End: hm(17, 0)},
-			{Days: Weekends, Start: hm(9, 0), End: hm(17, 0)},
-		}, false},
-		{"one inside another", []Window{
-			{Days: EveryDay, Start: hm(9, 0), End: hm(17, 0)},
-			{Days: 1 << time.Tuesday, Start: hm(12, 0), End: hm(13, 0)},
-		}, true},
-		{"overnight into the next morning's window", []Window{
-			{Days: 1 << time.Monday, Start: hm(22, 0), End: hm(8, 0)},
-			{Days: 1 << time.Tuesday, Start: hm(7, 0), End: hm(9, 0)},
-		}, true},
-		{"Saturday night into Sunday morning", []Window{
-			{Days: 1 << time.Saturday, Start: hm(23, 0), End: hm(2, 0)},
-			{Days: 1 << time.Sunday, Start: hm(1, 0), End: hm(3, 0)},
-		}, true},
-		{"a whole day and anything that day", []Window{
-			{Days: 1 << time.Monday, Start: 0, End: 0},
-			{Days: 1 << time.Monday, Start: hm(23, 59), End: 0},
-		}, true},
+		"across the change forward": {0, 7 * 60, time.Date(2026, 3, 8, 0, 0, 0, 0, loc), "2026-03-08 00:00 PST -0800", "2026-03-08 07:00 PDT -0700", 6},
+		"across the change back":    {0, 7 * 60, time.Date(2026, 11, 1, 0, 0, 0, 0, loc), "2026-11-01 00:00 PDT -0700", "2026-11-01 07:00 PST -0800", 8},
+		"starts at a skipped time":  {2*60 + 30, 5 * 60, time.Date(2026, 3, 8, 0, 0, 0, 0, loc), "2026-03-08 03:00 PDT -0700", "2026-03-08 05:00 PDT -0700", 2},
+		"ends at a skipped time":    {60, 2*60 + 30, time.Date(2026, 3, 8, 0, 0, 0, 0, loc), "2026-03-08 01:00 PST -0800", "2026-03-08 03:00 PDT -0700", 1},
+		"ends at a repeated time":   {0, 90, time.Date(2026, 11, 1, 0, 0, 0, 0, loc), "2026-11-01 00:00 PDT -0700", "2026-11-01 01:30 PDT -0700", 1.5},
+		"overnight into it":         {23 * 60, 7 * 60, time.Date(2026, 3, 7, 0, 0, 0, 0, loc), "2026-03-07 23:00 PST -0800", "2026-03-08 07:00 PDT -0700", 7},
 	} {
-		if _, _, got := Overlap(tc.windows); got != tc.want {
-			t.Errorf("%s: got %v, want %v", tc.name, got, tc.want)
+		w := Window{Name: name, Days: on(c.day.Weekday()), Start: c.start, End: c.end}
+		from, to := when(c.from), when(c.to)
+		if to.Sub(from).Hours() != c.hours {
+			t.Fatalf("%s: the case itself is wrong: %v", name, to.Sub(from))
+		}
+		if _, ok := Active([]Window{w}, from.Add(-time.Minute)); ok {
+			t.Errorf("%s: in force before it starts", name)
+		}
+		if o, ok := Active([]Window{w}, from); !ok || !o.From.Equal(from) || !o.Until.Equal(to) {
+			t.Errorf("%s: from %v until %v, want %v to %v", name, o.From, o.Until, from, to)
+		}
+		// Never again, even while the clock repeats the hour.
+		for m := time.Duration(0); m < 3*time.Hour; m += 10 * time.Minute {
+			if _, ok := Active([]Window{w}, to.Add(m)); ok {
+				t.Errorf("%s: in force again at %v", name, to.Add(m))
+			}
+		}
+		if next, ok := NextChange([]Window{w}, from); !ok || !next.Equal(to) {
+			t.Errorf("%s: next change %v, want %v", name, next, to)
 		}
 	}
 }
 
-func TestValidate(t *testing.T) {
-	good := Window{Days: Weekdays, Start: hm(9, 0), End: hm(17, 0)}
-	if err := good.Validate(); err != nil {
-		t.Errorf("good window: %v", err)
-	}
-	for name, w := range map[string]Window{
-		"no days":       {Start: 0, End: 60},
-		"past midnight": {Days: EveryDay, Start: 0, End: minutesPerDay},
-		"negative rate": {Days: EveryDay, Start: 0, End: 60, DownloadKBps: -1},
+func TestProblem(t *testing.T) {
+	ok := Window{Name: "Evening", Days: EveryDay, Start: 18 * 60, End: 22 * 60}
+	with := func(f func(*Window)) Window { w := ok; f(&w); return w }
+	for want, w := range map[string]Window{
+		"":                              ok,
+		"Give the time window a name.":  with(func(w *Window) { w.Name = "  " }),
+		"Choose at least one day.":      with(func(w *Window) { w.Days = 0 }),
+		"Pick a start and an end time.": with(func(w *Window) { w.End = 1440 }),
+		"The start and end are the same time. Pick a different end time.":                                                 with(func(w *Window) { w.End = w.Start }),
+		"Rates are whole numbers of KB/s, 0 or more. 0 means unlimited.":                                                  with(func(w *Window) { w.UploadKBps = -1 }),
+		"Overlaps Night window on Saturday, 12:00 AM–7:00 AM. Change the days or times so the two don't share any hours.": late,
+		"Overlaps Work hours on Monday, 4:00 PM–5:00 PM. Change the days or times so the two don't share any hours.":      with(func(w *Window) { w.Start = 16 * 60 }),
 	} {
-		if w.Validate() == nil {
-			t.Errorf("%s: want an error", name)
+		if got := Problem(w, []Window{night, work}); got != want {
+			t.Errorf("got  %q\nwant %q", got, want)
 		}
-	}
-}
-
-func TestLabel(t *testing.T) {
-	if got := (Window{Start: hm(23, 0), End: hm(7, 5)}).Label(); got != "23:00–07:05" {
-		t.Errorf("unnamed: got %q", got)
-	}
-	if got := (Window{Name: "Night", Start: 0, End: 60}).Label(); got != "Night" {
-		t.Errorf("named: got %q", got)
-	}
-}
-
-func TestCheck(t *testing.T) {
-	night := Window{Name: "Night", Days: EveryDay, Start: hm(23, 0), End: hm(7, 0)}
-	early := Window{Days: Weekdays, Start: hm(6, 0), End: hm(9, 0)}
-	if err := Check([]Window{night, {Days: Weekdays, Start: hm(7, 0), End: hm(9, 0)}}); err != nil {
-		t.Errorf("apart: %v", err)
-	}
-	if err := Check([]Window{night, early}); err == nil || err.Error() != "Night and 06:00–09:00 overlap; a time can only be in one window" {
-		t.Errorf("overlapping: %v", err)
-	}
-	if err := Check([]Window{{Name: "Empty", Start: 0, End: 60}}); err == nil || err.Error() != "Empty: choose at least one day" {
-		t.Errorf("invalid: %v", err)
 	}
 }

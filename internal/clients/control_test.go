@@ -3,9 +3,11 @@ package clients
 import (
 	"context"
 	"encoding/json"
-	"fmt"
+	"errors"
+	"maps"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strconv"
 	"sync"
 	"testing"
@@ -14,12 +16,11 @@ import (
 // fakeQBittorrent holds qBittorrent's speed settings the way the WebUI
 // API reports them: limits in bytes/s, the mode as 0 or 1.
 type fakeQBittorrent struct {
-	mu        sync.Mutex
-	prefs     map[string]any
-	alt       bool
-	oldAPI    bool // before 4.5: no setSpeedLimitsMode
-	toggles   int
-	transfers int // calls to the transfer API's limit setters
+	mu      sync.Mutex
+	prefs   map[string]any
+	alt     bool
+	oldAPI  bool // before 4.5: no setSpeedLimitsMode
+	toggles int
 }
 
 func newFakeQBittorrent(t *testing.T) (*fakeQBittorrent, *httptest.Server) {
@@ -59,8 +60,6 @@ func newFakeQBittorrent(t *testing.T) (*fakeQBittorrent, *httptest.Server) {
 		case "/api/v2/transfer/toggleSpeedLimitsMode":
 			f.alt = !f.alt
 			f.toggles++
-		case "/api/v2/transfer/setDownloadLimit", "/api/v2/transfer/setUploadLimit":
-			f.transfers++
 		default:
 			http.NotFound(w, r)
 		}
@@ -75,218 +74,178 @@ func (f *fakeQBittorrent) pref(key string) any {
 	return f.prefs[key]
 }
 
-// With alternative speed on, the transfer API's setters write the
-// alternative limits; the ordinary limits go through the preferences by
-// name instead, leaving the user's alternative ones alone.
-func TestQBittorrentLimitsLeaveAlternativeSpeedAlone(t *testing.T) {
+func TestQBittorrentSchedulerSwitch(t *testing.T) {
 	f, srv := newFakeQBittorrent(t)
-	f.alt = true
-	if err := SetQBittorrentLimits(context.Background(), srv.URL, "", "", 1500, 300); err != nil {
-		t.Fatal(err)
+	ctx := context.Background()
+	if on, err := (QBittorrent{}).SchedulerOn(ctx, srv.URL, "", ""); err != nil || on {
+		t.Fatalf("off reads as %v, %v", on, err)
 	}
-	if f.pref("dl_limit") != float64(1500*1024) || f.pref("up_limit") != float64(300*1024) {
-		t.Errorf("normal limits = %v / %v", f.pref("dl_limit"), f.pref("up_limit"))
-	}
-	if f.pref("alt_dl_limit") != float64(10240) || f.pref("alt_up_limit") != float64(5120) {
-		t.Errorf("alternative limits changed: %v / %v", f.pref("alt_dl_limit"), f.pref("alt_up_limit"))
-	}
-	if !f.alt || f.transfers != 0 {
-		t.Errorf("alternative on = %v, transfer setter calls = %d", f.alt, f.transfers)
-	}
-}
-
-func TestQBittorrentInspect(t *testing.T) {
-	f, srv := newFakeQBittorrent(t)
-	f.prefs["dl_limit"] = float64(2048 * 1024)
 	f.prefs["scheduler_enabled"] = true
+	f.prefs["schedule_from_hour"] = float64(8)
 	f.alt = true
-	got, err := QBittorrent{}.Inspect(context.Background(), srv.URL, "", "")
-	if err != nil {
+	if on, err := (QBittorrent{}).SchedulerOn(ctx, srv.URL, "", ""); err != nil || !on {
+		t.Fatalf("on reads as %v, %v", on, err)
+	}
+	// Caught mid-schedule: it leaves alternative speed too, and keeps the times.
+	if err := (QBittorrent{}).TurnOffScheduler(ctx, srv.URL, "", ""); err != nil {
 		t.Fatal(err)
 	}
-	want := ClientState{
-		Normal:        Limits{DownloadKBps: 2048},
-		Alternative:   Limits{DownloadKBps: 10, UploadKBps: 5},
-		AlternativeOn: true,
-		Scheduler:     "alternative speed schedule",
+	if f.pref("scheduler_enabled") != false || f.alt || f.pref("schedule_from_hour") != float64(8) {
+		t.Errorf("scheduler %v, alternative on %v, from %v", f.pref("scheduler_enabled"), f.alt, f.pref("schedule_from_hour"))
 	}
-	if got != want {
-		t.Errorf("got %+v, want %+v", got, want)
+	delete(f.prefs, "scheduler_enabled")
+	if _, err := (QBittorrent{}).SchedulerOn(ctx, srv.URL, "", ""); err == nil {
+		t.Error("a reply that doesn't say counts as an answer")
 	}
 }
 
-func TestQBittorrentApplyAlternative(t *testing.T) {
+// Both sets are written by name: the transfer API's setters would change
+// whichever is in force.
+func TestQBittorrentAlternative(t *testing.T) {
 	for _, oldAPI := range []bool{false, true} {
 		t.Run("old API "+strconv.FormatBool(oldAPI), func(t *testing.T) {
 			f, srv := newFakeQBittorrent(t)
 			f.oldAPI = oldAPI
-			on := true
-			want := Desired{Normal: Limits{DownloadKBps: 9000}, Alternative: &Limits{DownloadKBps: 1000, UploadKBps: 200}, AlternativeOn: &on}
-			if err := (QBittorrent{}).Apply(context.Background(), srv.URL, "", "", want); err != nil {
-				t.Fatal(err)
+			set := func(alternative *Limits) {
+				t.Helper()
+				if err := (QBittorrent{}).SetAlternative(context.Background(), srv.URL, "", "", Limits{DownloadKBps: 9000}, alternative); err != nil {
+					t.Fatal(err)
+				}
 			}
-			if f.pref("alt_dl_limit") != float64(1000*1024) || f.pref("alt_up_limit") != float64(200*1024) || !f.alt {
-				t.Errorf("alternative = %v / %v, on %v", f.pref("alt_dl_limit"), f.pref("alt_up_limit"), f.alt)
+			// Twice: an old qBittorrent that is already on isn't toggled off.
+			set(&Limits{DownloadKBps: 1000, UploadKBps: 0})
+			set(&Limits{DownloadKBps: 1000, UploadKBps: 0})
+			if !f.alt || f.pref("alt_dl_limit") != float64(1000*1024) || f.pref("alt_up_limit") != float64(0) || f.pref("dl_limit") != float64(9000*1024) {
+				t.Errorf("throttled: on %v, %v", f.alt, f.prefs)
 			}
-			got, err := QBittorrent{}.Inspect(context.Background(), srv.URL, "", "")
-			if err != nil || !want.Matches(got) {
-				t.Errorf("read back %+v, %v", got, err)
+			set(nil)
+			set(nil)
+			if f.alt || f.pref("dl_limit") != float64(9000*1024) || f.pref("up_limit") != float64(0) {
+				t.Errorf("released: on %v, %v", f.alt, f.prefs)
 			}
-			// Already on: an old qBittorrent isn't toggled back off.
-			if err := (QBittorrent{}).Apply(context.Background(), srv.URL, "", "", want); err != nil || !f.alt {
-				t.Errorf("second apply: on %v, %v", f.alt, err)
+			if oldAPI && f.toggles != 2 {
+				t.Errorf("toggled %d times, want 2", f.toggles)
 			}
-			if oldAPI && f.toggles != 1 {
-				t.Errorf("toggles = %d, want 1", f.toggles)
+			// More than a 32-bit count of bytes would wrap to unlimited.
+			set(&Limits{DownloadKBps: 5_000_000})
+			if got := f.pref("alt_dl_limit").(float64); got <= 0 || got > 1<<31-1 {
+				t.Errorf("a huge limit = %v", got)
 			}
 		})
 	}
 }
 
-func TestQBittorrentClearConflicts(t *testing.T) {
-	f, srv := newFakeQBittorrent(t)
-	f.prefs["scheduler_enabled"] = true
-	f.prefs["schedule_from_hour"] = float64(8)
-	f.alt = true
-	if err := (QBittorrent{}).ClearConflicts(context.Background(), srv.URL, "", ""); err != nil {
-		t.Fatal(err)
-	}
-	if f.pref("scheduler_enabled") != false || f.alt {
-		t.Errorf("scheduler %v, alternative on %v", f.pref("scheduler_enabled"), f.alt)
-	}
-	if f.pref("schedule_from_hour") != float64(8) {
-		t.Error("the schedule's times were changed")
-	}
-}
-
-// A limit qBittorrent can't hold as a 32-bit count of bytes would wrap to
-// unlimited, so it's capped instead.
-func TestQBittorrentCapsHugeLimits(t *testing.T) {
-	f, srv := newFakeQBittorrent(t)
-	if err := SetQBittorrentLimits(context.Background(), srv.URL, "", "", 5_000_000, 0); err != nil {
-		t.Fatal(err)
-	}
-	if got := f.pref("dl_limit").(float64); got <= 0 || got > 1<<31-1 {
-		t.Errorf("dl_limit = %v", got)
-	}
-}
-
-func TestTransmissionInspect(t *testing.T) {
-	// 4.1.0 sent the speed limits as decimals. They're in kB of 1,000
-	// bytes, so 512 is AutoThrottle's 500.
-	_, srv := newTransmissionStub(t, `{"speed-limit-down":512.0,"speed-limit-down-enabled":true,
-		"speed-limit-up":100,"speed-limit-up-enabled":false,"alt-speed-down":51,"alt-speed-up":20,
-		"alt-speed-enabled":true,"alt-speed-time-enabled":true}`)
-	got, err := Transmission{}.Inspect(context.Background(), srv.URL, "", "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	want := ClientState{
-		Normal:        Limits{DownloadKBps: 500},
-		Alternative:   Limits{DownloadKBps: 50, UploadKBps: 20},
-		AlternativeOn: true,
-		Scheduler:     "alternative speed schedule",
-	}
-	if got != want {
-		t.Errorf("got %+v, want %+v", got, want)
-	}
-
-	_, srv = newTransmissionStub(t, `{"speed-limit-down":500}`)
-	if _, err := (Transmission{}).Inspect(context.Background(), srv.URL, "", ""); err == nil {
-		t.Error("a session missing fields: want an error")
-	}
-}
-
-func TestTransmissionApplyAndClear(t *testing.T) {
-	stub, srv := newTransmissionStub(t, `{}`)
-	on := true
-	want := Desired{Normal: Limits{DownloadKBps: 900}, Alternative: &Limits{DownloadKBps: 100, UploadKBps: 0}, AlternativeOn: &on}
-	if err := (Transmission{}).Apply(context.Background(), srv.URL, "", "", want); err != nil {
-		t.Fatal(err)
-	}
-	args := stub.requests[len(stub.requests)-1].Arguments.(map[string]any)
-	if args["alt-speed-down"] != float64(102) || args["alt-speed-up"] != float64(0) || args["alt-speed-enabled"] != true || args["speed-limit-down"] != float64(922) {
-		t.Errorf("session-set = %v", args)
-	}
-
-	if err := (Transmission{}).ClearConflicts(context.Background(), srv.URL, "", ""); err != nil {
-		t.Fatal(err)
-	}
-	args = stub.requests[len(stub.requests)-1].Arguments.(map[string]any)
-	if args["alt-speed-time-enabled"] != false || args["alt-speed-enabled"] != false || len(args) != 2 {
-		t.Errorf("clearing sent %v", args)
-	}
-}
-
-func TestDelugeInspect(t *testing.T) {
-	f, srv := newFakeDeluge(t)
-	f.config["max_download_speed"] = 1500
-	got, err := Deluge{}.Inspect(context.Background(), srv.URL, "", "deluge")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got != (ClientState{Normal: Limits{DownloadKBps: 1500}}) {
-		t.Errorf("without the plugin: %+v", got)
-	}
-
-	// Enabled but all green changes nothing; one slow hour fights us.
-	f.plugins = []string{"Label", "Scheduler"}
-	f.grid = make([][]int, 24)
-	for h := range f.grid {
-		f.grid[h] = make([]int, 7)
-	}
-	if got, err = (Deluge{}).Inspect(context.Background(), srv.URL, "", "deluge"); err != nil || got.Scheduler != "" {
-		t.Errorf("all green: %+v, %v", got, err)
-	}
-	f.grid[3][5] = 1
-	if got, err = (Deluge{}).Inspect(context.Background(), srv.URL, "", "deluge"); err != nil || got.Scheduler != "Scheduler plugin" {
-		t.Errorf("one slow hour: %+v, %v", got, err)
-	}
-}
-
-func TestDelugeClearConflictsResumesARedHour(t *testing.T) {
-	f, srv := newFakeDeluge(t)
-	f.plugins = []string{"Scheduler", "Label"}
-	f.paused = true
-	if err := (Deluge{}).ClearConflicts(context.Background(), srv.URL, "", "deluge"); err != nil {
-		t.Fatal(err)
-	}
-	if f.schedulerOn() || f.paused || len(f.plugins) != 1 {
-		t.Errorf("plugins %v, paused %v", f.plugins, f.paused)
-	}
-
-	// Nothing to clear: nothing is called beyond the check.
-	f2, srv2 := newFakeDeluge(t)
-	if err := (Deluge{}).ClearConflicts(context.Background(), srv2.URL, "", "deluge"); err != nil {
-		t.Fatal(err)
-	}
-	if f2.called("core.disable_plugin") || f2.called("core.resume_session") {
-		t.Error("cleared a scheduler that wasn't on")
-	}
-}
-
-func TestEveryDownloaderTypeIsAController(t *testing.T) {
-	for _, dlType := range []string{"qbittorrent", "transmission", "deluge"} {
-		if ControllerFor(dlType) == nil {
-			t.Errorf("ControllerFor(%q) = nil", dlType)
-		}
-	}
-}
-
-// Every limit set reads back as itself, or the read-back would take
-// AutoThrottle's own limits for someone else's change, minute after minute.
-func TestTransmissionLimitsReadBackAsSet(t *testing.T) {
-	for _, kbps := range []int64{1, 2, 20, 21, 500, 900, 3750, 85000, 1234567} {
-		_, srv := newTransmissionStub(t, fmt.Sprintf(`{"speed-limit-down":%d,"speed-limit-down-enabled":true,
-			"speed-limit-up":0,"speed-limit-up-enabled":false,"alt-speed-down":%[1]d,"alt-speed-up":0,
-			"alt-speed-enabled":false,"alt-speed-time-enabled":false}`, transmissionRate(kbps)))
-		got, err := Transmission{}.Inspect(context.Background(), srv.URL, "", "")
-		if err != nil {
+// Looking for the scheduler shares the applies' session and their
+// patience: a rejected password isn't sent again by it either.
+func TestQBittorrentSchedulerCheckDoesNotResendARejectedPassword(t *testing.T) {
+	stub, srv := newQbitStub(t, "right")
+	for range 10 {
+		if _, err := (QBittorrent{}).SchedulerOn(context.Background(), srv.URL, "u", "wrong"); !errors.Is(err, errQBittorrentLoginRejected) {
 			t.Fatal(err)
 		}
-		want := Desired{Normal: Limits{DownloadKBps: kbps}, Alternative: &Limits{DownloadKBps: kbps}}
-		if !want.Matches(got) {
-			t.Errorf("%d KB/s read back as %+v", kbps, got)
+	}
+	if logins, _ := stub.counts(); logins != 1 {
+		t.Errorf("signed in %d times, want 1", logins)
+	}
+}
+
+// fakeTransmission answers session-get with session and merges
+// session-set into it.
+func newFakeTransmission(t *testing.T, session map[string]any) *httptest.Server {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Method    string         `json:"method"`
+			Arguments map[string]any `json:"arguments"`
 		}
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		if req.Method == "session-set" {
+			maps.Copy(session, req.Arguments)
+			_, _ = w.Write([]byte(`{"result":"success","arguments":{}}`))
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"result": "success", "arguments": session})
+	}))
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+func TestTransmissionSchedulerSwitch(t *testing.T) {
+	ctx := context.Background()
+	session := map[string]any{"alt-speed-time-enabled": true, "alt-speed-enabled": true, "alt-speed-time-begin": float64(540)}
+	srv := newFakeTransmission(t, session)
+	if on, err := (Transmission{}).SchedulerOn(ctx, srv.URL, "", ""); err != nil || !on {
+		t.Fatalf("on reads as %v, %v", on, err)
+	}
+	if err := (Transmission{}).TurnOffScheduler(ctx, srv.URL, "", ""); err != nil {
+		t.Fatal(err)
+	}
+	if session["alt-speed-time-enabled"] != false || session["alt-speed-enabled"] != false || session["alt-speed-time-begin"] != float64(540) {
+		t.Errorf("turned off: %v", session)
+	}
+	if on, err := (Transmission{}).SchedulerOn(ctx, srv.URL, "", ""); err != nil || on {
+		t.Errorf("off reads as %v, %v", on, err)
+	}
+	if _, err := (Transmission{}).SchedulerOn(ctx, newFakeTransmission(t, map[string]any{}).URL, "", ""); err == nil {
+		t.Error("a reply that doesn't say counts as an answer")
+	}
+}
+
+func TestTransmissionAlternative(t *testing.T) {
+	session := map[string]any{}
+	srv := newFakeTransmission(t, session)
+	set := func(alternative *Limits) {
+		t.Helper()
+		if err := (Transmission{}).SetAlternative(context.Background(), srv.URL, "", "", Limits{DownloadKBps: 900}, alternative); err != nil {
+			t.Fatal(err)
+		}
+	}
+	set(&Limits{DownloadKBps: 100, UploadKBps: 0})
+	if session["alt-speed-enabled"] != true || session["alt-speed-down"] != float64(102) || session["alt-speed-up"] != float64(0) ||
+		session["speed-limit-down"] != float64(922) || session["speed-limit-up-enabled"] != false {
+		t.Errorf("throttled: %v", session)
+	}
+	set(nil)
+	if session["alt-speed-enabled"] != false || session["alt-speed-down"] != float64(102) || session["speed-limit-down-enabled"] != true {
+		t.Errorf("released: %v", session)
+	}
+}
+
+func TestDelugeSchedulerSwitch(t *testing.T) {
+	ctx := context.Background()
+	f, srv := newFakeDeluge(t)
+	if on, err := (Deluge{}).SchedulerOn(ctx, srv.URL, "", f.password); err != nil || on {
+		t.Fatalf("without the plugin: %v, %v", on, err)
+	}
+	f.plugins, f.paused = []string{"Label", "Scheduler"}, true
+	if on, err := (Deluge{}).SchedulerOn(ctx, srv.URL, "", f.password); err != nil || !on {
+		t.Fatalf("with it: %v, %v", on, err)
+	}
+	if err := (Deluge{}).TurnOffScheduler(ctx, srv.URL, "", f.password); err != nil {
+		t.Fatal(err)
+	}
+	if f.paused || !slices.Equal(f.plugins, []string{"Label"}) {
+		t.Errorf("paused %v, plugins %v", f.paused, f.plugins)
+	}
+	// Already off: nothing to do, and nothing is resumed.
+	f.paused = true
+	if err := (Deluge{}).TurnOffScheduler(ctx, srv.URL, "", f.password); err != nil || !f.paused {
+		t.Errorf("turning off nothing: %v, paused %v", err, f.paused)
+	}
+}
+
+// Every type AutoThrottle supports has a switch and words for it.
+func TestEveryClientHasASchedulerSwitch(t *testing.T) {
+	for _, dlType := range []string{"qbittorrent", "transmission", "deluge"} {
+		c := SchedulerCopyFor(dlType)
+		if SchedulerSwitchFor(dlType) == nil || c.Label == "" || c.Feature == "" || c.Short == "" || len(c.Steps) == 0 || c.Confirm == "" || c.ConfirmLabel == "" || c.Log == "" {
+			t.Errorf("%s: %+v", dlType, c)
+		}
+		if HasAlternativeSpeed(dlType) != (dlType != "deluge") {
+			t.Errorf("%s: alternative speed %v", dlType, HasAlternativeSpeed(dlType))
+		}
+	}
+	if SchedulerSwitchFor("rtorrent") != nil || AlternativeSpeederFor("rtorrent") != nil {
+		t.Error("an unknown type has one")
 	}
 }

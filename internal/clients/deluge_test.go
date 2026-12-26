@@ -21,10 +21,8 @@ type fakeDeluge struct {
 	status    map[string]string
 	config    map[string]float64
 	methods   []string
-	// The Scheduler plugin: enabled or not, its 24x7 grid, and whether it
-	// has paused the session.
+	// plugins are the enabled ones, and paused is the Scheduler's red hour.
 	plugins []string
-	grid    [][]int
 	paused  bool
 }
 
@@ -108,14 +106,6 @@ func (f *fakeDeluge) serve(w http.ResponseWriter, r *http.Request) {
 			f.config[k] = v
 		}
 		reply(nil, "")
-	case req.Method == "core.get_config_values":
-		var keys []string
-		_ = json.Unmarshal(req.Params[0], &keys)
-		values := map[string]float64{}
-		for _, k := range keys {
-			values[k] = f.config[k]
-		}
-		reply(values, "")
 	case req.Method == "core.get_enabled_plugins":
 		reply(append([]string{}, f.plugins...), "")
 	case req.Method == "core.disable_plugin":
@@ -134,8 +124,6 @@ func (f *fakeDeluge) serve(w http.ResponseWriter, r *http.Request) {
 		reply(nil, "")
 	case strings.HasPrefix(req.Method, "scheduler.") && !f.schedulerOn():
 		reply(nil, "Unknown method")
-	case req.Method == "scheduler.get_config":
-		reply(map[string]any{"button_state": f.grid, "low_down": 50.0}, "")
 	case req.Method == "scheduler.get_state":
 		state := "Green"
 		if f.paused {

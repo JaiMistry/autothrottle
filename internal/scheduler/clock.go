@@ -15,309 +15,244 @@ import (
 	"github.com/JaiMistry/autothrottle/internal/schedule"
 )
 
-// How often the clock looks even with no window due, and how often each
-// downloader is read back. Variables so tests can shorten them.
+// How long the clock sleeps at most, and how often a downloader with time
+// windows is asked whether its own scheduler is on. Variables so tests can
+// shorten them.
 var (
-	clockCheck   = time.Minute
-	inspectEvery = time.Minute
+	clockCheck     = time.Minute
+	schedulerCheck = time.Minute
 )
 
 // RunClock re-resolves when a time window starts or ends, until ctx ends.
-// It sleeps until the next edge, waking at least once a minute so a
-// changed clock or a missed edge is soon caught.
+// It sleeps until the next one does, and wakes at least once a minute, so
+// a changed system clock is soon noticed.
 func (s *Scheduler) RunClock(ctx context.Context) {
 	for {
+		now := s.now()
 		wait := clockCheck
-		if next, ok := s.nextEdge(time.Now()); ok {
-			wait = min(wait, time.Until(next))
+		if next, ok := s.nextChange(now); ok {
+			wait = min(wait, next.Sub(now))
 		}
-		// A little after the edge, so the minute has turned.
-		t := time.NewTimer(max(wait, 0) + 250*time.Millisecond)
+		// A little after it, so the minute has turned.
+		t := time.NewTimer(max(wait, 0) + 50*time.Millisecond)
 		select {
 		case <-ctx.Done():
 			t.Stop()
 			return
+		case <-s.wake:
+			t.Stop()
 		case <-t.C:
 		}
-		if s.windowsMoved(time.Now()) {
+		if s.windowsMoved(s.now()) {
 			s.resolveNow()
 		}
 	}
 }
 
-// nextEdge is the soonest any enabled downloader's window starts or ends.
-func (s *Scheduler) nextEdge(now time.Time) (next time.Time, ok bool) {
-	downloaders, windows, err := s.downloadersAndWindows()
-	if err != nil {
-		return time.Time{}, false
-	}
-	for _, dl := range downloaders {
-		if edge, found := schedule.NextChange(windows[dl.ID], now); found && (!ok || edge.Before(next)) {
-			next, ok = edge, true
+// nextChange is the soonest any enabled downloader's window starts or ends.
+func (s *Scheduler) nextChange(now time.Time) (next time.Time, ok bool) {
+	for _, w := range s.windowed() {
+		if at, found := schedule.NextChange(w.windows, now); found && (!ok || at.Before(next)) {
+			next, ok = at, true
 		}
 	}
 	return next, ok
 }
 
-// windowsMoved reports a downloader whose window in force differs from
-// the one last applied.
+// windowsMoved reports a downloader in other hours than it was last
+// applied in.
 func (s *Scheduler) windowsMoved(now time.Time) bool {
-	downloaders, windows, err := s.downloadersAndWindows()
-	if err != nil {
-		return false
-	}
+	all := s.windowed()
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.exiting {
+	if s.exiting || s.paused {
 		return false
 	}
-	for _, dl := range downloaders {
-		applied, known := s.applied[dl.ID]
+	for _, w := range all {
+		applied, known := s.applied[w.downloader.ID]
 		if !known || applied.failure != "" {
-			continue // resolve and the retry loop own these
+			continue // resolve and the retry loop see to these
 		}
-		w, in := schedule.Active(windows[dl.ID], now)
-		if !sameWindow(applied, appliedState{window: w, inWindow: in}) {
+		if o, ok := schedule.Active(w.windows, now); ok != applied.scheduled || ok && !o.From.Equal(applied.window.From) {
 			return true
 		}
 	}
 	return false
 }
 
-// downloadersAndWindows lists the enabled downloaders and every window.
-func (s *Scheduler) downloadersAndWindows() ([]db.Downloader, map[int64][]schedule.Window, error) {
-	all, err := s.db.ListDownloaders()
-	if err != nil {
-		slog.Error("scheduler: listing downloaders", "error", err)
-		return nil, nil, err
-	}
+type windowedDownloader struct {
+	downloader db.Downloader
+	windows    []schedule.Window
+}
+
+// windowed is every enabled downloader that has time windows.
+func (s *Scheduler) windowed() []windowedDownloader {
 	windows, err := s.db.ListWindows()
 	if err != nil {
 		slog.Error("scheduler: listing time windows", "error", err)
-		return nil, nil, err
+		return nil
 	}
-	enabled := all[:0]
-	for _, dl := range all {
-		if dl.Enabled {
-			enabled = append(enabled, dl)
+	if len(windows) == 0 {
+		return nil
+	}
+	downloaders, err := s.db.ListDownloaders()
+	if err != nil {
+		slog.Error("scheduler: listing downloaders", "error", err)
+		return nil
+	}
+	var out []windowedDownloader
+	for _, dl := range downloaders {
+		if dl.Enabled && len(windows[dl.ID]) > 0 {
+			out = append(out, windowedDownloader{dl, windows[dl.ID]})
 		}
 	}
-	return enabled, windows, nil
+	return out
 }
 
-// WatchClients reads every downloader back on a timer, until ctx ends:
-// it reports what stops AutoThrottle's limits applying, and puts back
-// what someone changed in a downloader AutoThrottle manages.
-func (s *Scheduler) WatchClients(ctx context.Context) {
-	t := time.NewTicker(inspectEvery)
+// WatchSchedulers asks every downloader that has time windows whether its
+// own scheduler is on, at once and every minute after, until ctx ends.
+func (s *Scheduler) WatchSchedulers(ctx context.Context) {
+	t := time.NewTicker(schedulerCheck)
 	defer t.Stop()
 	for {
+		s.checkSchedulers(ctx)
 		select {
 		case <-ctx.Done():
 			return
 		case <-t.C:
-			s.inspectAll(ctx)
 		}
 	}
 }
 
-func (s *Scheduler) inspectAll(ctx context.Context) {
-	downloaders, windows, err := s.downloadersAndWindows()
-	if err != nil {
-		return
-	}
-	seen := make(map[int64]bool, len(downloaders))
-	for _, dl := range downloaders {
-		seen[dl.ID] = true
+func (s *Scheduler) checkSchedulers(ctx context.Context) {
+	changed := false
+	for _, w := range s.windowed() {
 		callCtx, cancel := context.WithTimeout(ctx, applyTimeout)
-		s.inspectOne(callCtx, dl, len(windows[dl.ID]) > 0 || dl.AlternativeSpeed)
+		on, err := s.SchedulerOn(callCtx, w.downloader)
 		cancel()
-	}
-	s.mu.Lock()
-	for id := range s.inspected {
-		if !seen[id] {
-			delete(s.inspected, id)
-			delete(s.conflict, id)
+		if err != nil {
+			// Unreachable is the apply path's to report.
+			slog.Debug("scheduler: checking a downloader's own scheduler", "downloader_id", w.downloader.ID, "error", clients.Redact(err))
+			continue
 		}
+		changed = s.setConflict(w.downloader, on) || changed
 	}
-	s.mu.Unlock()
+	if changed {
+		s.ResolveAsync()
+	}
 }
 
-// inspectOne reads one downloader back. An unreachable one is left to the
-// apply path, which already reports it.
-func (s *Scheduler) inspectOne(ctx context.Context, dl db.Downloader, managed bool) {
-	started := time.Now()
-	state, err := s.Inspect(ctx, dl)
-	if err != nil {
-		slog.Debug("scheduler: reading back a downloader", "downloader_id", dl.ID, "error", clients.Redact(err))
-		return
-	}
-	found := conflictFor(dl, state, managed)
-
+// setConflict records whether a downloader's own scheduler is on, and
+// reports whether that is news. It is logged once, when it starts.
+func (s *Scheduler) setConflict(dl db.Downloader, on bool) bool {
 	s.mu.Lock()
-	s.inspected[dl.ID] = state
-	previous := s.conflict[dl.ID]
-	if found == "" {
-		delete(s.conflict, dl.ID)
+	changed := s.conflict[dl.ID] != on
+	if on {
+		s.conflict[dl.ID] = true
 	} else {
-		s.conflict[dl.ID] = found
-	}
-	applied, known := s.applied[dl.ID]
-	drifted := managed && known && applied.failure == "" && applied.desired != nil &&
-		applied.at.Before(started) && !applied.desired.Matches(state)
-	s.mu.Unlock()
-
-	if found != previous {
-		live.Notify(s.notify, live.Dashboard)
-		if found != "" {
-			s.warn(dl, found)
-		}
-	}
-	if drifted {
-		s.putBack(ctx, dl, applied)
-	}
-}
-
-// conflictFor says what stops AutoThrottle's limits applying in a
-// downloader, or "" when nothing does.
-func conflictFor(dl db.Downloader, state clients.ClientState, managed bool) string {
-	switch {
-	case state.Scheduler != "":
-		return fmt.Sprintf("%s's own %s is on, so it can override AutoThrottle's limits", dl.Name, state.Scheduler)
-	case state.AlternativeOn && !managed:
-		// A managed downloader's alternative speed is AutoThrottle's to
-		// switch; anyone else's being on means its own limits apply.
-		return fmt.Sprintf("%s's alternative speed is on, so its alternative limits apply instead of AutoThrottle's", dl.Name)
-	}
-	return ""
-}
-
-// putBack re-applies what a managed downloader was last given, after
-// something outside AutoThrottle changed it. It takes a turn like any
-// resolve, and leaves it alone if one has applied something since.
-func (s *Scheduler) putBack(ctx context.Context, dl db.Downloader, seen appliedState) {
-	select {
-	case s.turn <- struct{}{}:
-		defer func() { <-s.turn }()
-	case <-ctx.Done():
-		return
-	}
-	s.mu.Lock()
-	current, ok := s.applied[dl.ID]
-	stale := s.exiting || !ok || current.failure != "" || !current.at.Equal(seen.at) || !sameDesired(current.desired, seen.desired)
-	s.mu.Unlock()
-	if stale {
-		return
-	}
-	if err := s.send(ctx, dl, seen.desired.Normal, seen.desired); err != nil {
-		slog.Warn("scheduler: putting a downloader's limits back", "downloader_id", dl.ID, "error", err)
-		return
-	}
-	s.mu.Lock()
-	if current, ok := s.applied[dl.ID]; ok && current.failure == "" {
-		current.at = time.Now()
-		s.applied[dl.ID] = current
+		delete(s.conflict, dl.ID)
 	}
 	s.mu.Unlock()
-	s.event(dl, 0, fmt.Sprintf("%s's limits were changed outside AutoThrottle, so they were set back", dl.Name))
-}
-
-// warn records a warning event about a downloader.
-func (s *Scheduler) warn(dl db.Downloader, message string) {
-	if err := s.db.InsertEvent(db.Event{
-		Level:        "warn",
-		Message:      message,
-		DownloaderID: sql.NullInt64{Int64: dl.ID, Valid: true},
-	}); err != nil {
-		slog.Error("scheduler: recording event", "error", err)
+	if !changed {
+		return false
 	}
+	if on {
+		s.event(db.Event{
+			Level: "warn",
+			Message: fmt.Sprintf("%s's own scheduler is on (“%s”), so its schedule here isn't being applied",
+				dl.Name, clients.SchedulerCopyFor(dl.Type).Feature),
+			DownloaderID: sql.NullInt64{Int64: dl.ID, Valid: true},
+		})
+	}
+	live.Notify(s.notify, live.Dashboard)
+	return true
 }
 
-// Inspect reads a downloader's own limits, alternative speed and
-// scheduler, for the check before its first time window is saved.
-func (s *Scheduler) Inspect(ctx context.Context, dl db.Downloader) (clients.ClientState, error) {
-	controller := s.controllerFor(dl.Type)
-	if controller == nil {
-		return clients.ClientState{}, fmt.Errorf("no full control for downloader type %q", dl.Type)
+var errNoSwitch = errors.New("AutoThrottle can't see this client's own scheduler")
+
+// SchedulerOn asks a download client, saved or not, whether its own speed
+// scheduler is on.
+func (s *Scheduler) SchedulerOn(ctx context.Context, dl db.Downloader) (bool, error) {
+	sw := s.switchFor(dl.Type)
+	if sw == nil {
+		return false, errNoSwitch
 	}
 	username, password, err := credential.Decrypt(s.encryptionKey, dl.CredentialEncrypted.String)
 	if err != nil {
-		return clients.ClientState{}, fmt.Errorf("reading credential for %s: %w", dl.Name, err)
+		return false, fmt.Errorf("reading credential: %w", err)
 	}
-	return controller.Inspect(ctx, dl.URL, username, password)
+	return sw.SchedulerOn(ctx, dl.URL, username, password)
 }
 
-// ErrNoConflict is ClearConflicts finding nothing to turn off.
-var ErrNoConflict = errors.New("nothing to turn off")
+// CheckScheduler is SchedulerOn for the edit panel: what it finds in a
+// saved downloader counts at once, so the Dashboard agrees with the panel.
+func (s *Scheduler) CheckScheduler(ctx context.Context, dl db.Downloader) (bool, error) {
+	on, err := s.SchedulerOn(ctx, dl)
+	if err != nil {
+		return false, err
+	}
+	if s.hasWindows(dl) && s.setConflict(dl, on) {
+		s.ResolveAsync()
+	}
+	return on, nil
+}
 
-// ClearConflicts turns off what stops AutoThrottle's limits applying in a
-// downloader, for the "Turn it off for me" button, then reads it back and
-// re-applies AutoThrottle's state.
-func (s *Scheduler) ClearConflicts(ctx context.Context, downloaderID int64) error {
-	dl, err := s.db.GetDownloader(downloaderID)
-	if errors.Is(err, sql.ErrNoRows) {
+// TurnOffScheduler turns off a download client's own speed scheduler, for
+// "Turn it off for me", and makes sure it is off. AutoThrottle's limits
+// are sent again after it: the schedule may have left its own.
+func (s *Scheduler) TurnOffScheduler(ctx context.Context, dl db.Downloader) error {
+	sw := s.switchFor(dl.Type)
+	if sw == nil {
+		return errNoSwitch
+	}
+	username, password, err := credential.Decrypt(s.encryptionKey, dl.CredentialEncrypted.String)
+	if err != nil {
+		return fmt.Errorf("reading credential: %w", err)
+	}
+	if err := sw.TurnOffScheduler(ctx, dl.URL, username, password); err != nil {
 		return err
 	}
+	on, err := sw.SchedulerOn(ctx, dl.URL, username, password)
 	if err != nil {
-		return fmt.Errorf("loading downloader: %w", err)
+		return err
 	}
-	windows, err := s.db.DownloaderWindows(dl.ID)
-	if err != nil {
-		return fmt.Errorf("loading time windows: %w", err)
+	if on {
+		return errors.New("it was still on afterwards")
 	}
-	managed := len(windows) > 0 || dl.AlternativeSpeed
-	before, err := s.Inspect(ctx, dl)
-	if err != nil {
-		return clients.Redact(err)
+	saved := s.isSaved(dl)
+	s.event(db.Event{
+		Level:        "info",
+		Message:      clients.SchedulerCopyFor(dl.Type).Log,
+		DownloaderID: sql.NullInt64{Int64: dl.ID, Valid: saved},
+	})
+	if !saved {
+		return nil
 	}
-	found := conflictFor(dl, before, managed)
-	if found == "" {
-		return ErrNoConflict
-	}
-	controller := s.controllerFor(dl.Type)
-	username, password, err := credential.Decrypt(s.encryptionKey, dl.CredentialEncrypted.String)
-	if err != nil {
-		return fmt.Errorf("reading credential for %s: %w", dl.Name, err)
-	}
-	if err := controller.ClearConflicts(ctx, dl.URL, username, password); err != nil {
-		return clients.Redact(err)
-	}
-	what := "alternative speed"
-	if before.Scheduler != "" {
-		what = before.Scheduler
-	}
-	s.event(dl, 0, fmt.Sprintf("turned off %s's %s from AutoThrottle", dl.Name, what))
-
-	// Forget what was applied, so resolve writes AutoThrottle's state over
-	// whatever the scheduler left, then read it back for the page.
+	s.setConflict(dl, false)
 	s.mu.Lock()
-	delete(s.applied, dl.ID)
+	if state, ok := s.applied[dl.ID]; ok {
+		state.stale = true
+		s.applied[dl.ID] = state
+	}
 	s.mu.Unlock()
-	s.resolve(ctx)
-	s.inspectOne(ctx, dl, managed)
+	s.ResolveAsync()
 	return nil
 }
 
-// ErrNotReady is a downloader whose own speed scheduler would fight a
-// time window or alternative speed: it must be turned off first.
-var ErrNotReady = errors.New("the downloader's own scheduler is on")
+// isSaved reports whether dl reaches its client as the stored one does.
+// The edit panel may be trying out other details.
+func (s *Scheduler) isSaved(dl db.Downloader) bool {
+	if dl.ID == 0 {
+		return false
+	}
+	stored, err := s.db.GetDownloader(dl.ID)
+	return err == nil && sameConnection(stored, dl)
+}
 
-// Ready checks a downloader can be fully managed before its first time
-// window is saved or alternative speed is switched on: reachable, and
-// its own speed scheduler off. The error says what's in the way; an
-// ErrNotReady one can be cleared with ClearConflicts.
-func (s *Scheduler) Ready(ctx context.Context, dl db.Downloader) error {
-	if s.controllerFor(dl.Type) == nil {
-		return fmt.Errorf("%s can't have time windows", dl.Name)
+func (s *Scheduler) hasWindows(dl db.Downloader) bool {
+	if !s.isSaved(dl) {
+		return false
 	}
-	state, err := s.Inspect(ctx, dl)
-	if err != nil {
-		return fmt.Errorf("couldn't check %s: %w", dl.Name, clients.Redact(err))
-	}
-	// Alternative speed being on is fine: managing it, AutoThrottle
-	// switches it.
-	if found := conflictFor(dl, state, true); found != "" {
-		return fmt.Errorf("%w: %s", ErrNotReady, found)
-	}
-	return nil
+	windows, err := s.db.DownloaderWindows(dl.ID)
+	return err == nil && len(windows) > 0
 }

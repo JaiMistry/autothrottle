@@ -65,8 +65,8 @@ func TestQBittorrentAppliesReuseOneSession(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if logins, limits := stub.counts(); logins != 1 || limits != 3 {
-		t.Errorf("3 applies: %d sign-ins and %d writes, want 1 and 3", logins, limits)
+	if logins, limits := stub.counts(); logins != 1 || limits != 6 {
+		t.Errorf("3 applies: %d sign-ins and %d limits, want 1 and 6", logins, limits)
 	}
 }
 
@@ -83,8 +83,8 @@ func TestQBittorrentSignsInAgainWhenItsSessionEnds(t *testing.T) {
 	if err := SetQBittorrentLimits(context.Background(), srv.URL, "u", "right", 500, 100); err != nil {
 		t.Fatalf("after a restart: %v", err)
 	}
-	if logins, limits := stub.counts(); logins != 2 || limits != 2 {
-		t.Errorf("%d sign-ins and %d writes, want 2 and 2", logins, limits)
+	if logins, limits := stub.counts(); logins != 2 || limits != 4 {
+		t.Errorf("%d sign-ins and %d limits, want 2 and 4", logins, limits)
 	}
 }
 
@@ -149,22 +149,5 @@ func TestQBittorrentPassingTestClearsARejection(t *testing.T) {
 	// The test's session is the one applies use.
 	if logins, _ := stub.counts(); logins != 2 {
 		t.Errorf("%d sign-ins, want 2 (the rejected one and the test)", logins)
-	}
-}
-
-// The minute read-back shares the applies' session, and their patience: a
-// rejected password isn't sent again by it either.
-func TestQBittorrentReadBackDoesNotResendARejectedPassword(t *testing.T) {
-	stub, srv := newQbitStub(t, "right")
-	for range 10 {
-		if _, err := (QBittorrent{}).Inspect(context.Background(), srv.URL, "u", "wrong"); !errors.Is(err, errQBittorrentLoginRejected) {
-			t.Fatalf("read-back: %v", err)
-		}
-		if err := SetQBittorrentLimits(context.Background(), srv.URL, "u", "wrong", 500, 100); !errors.Is(err, errQBittorrentLoginRejected) {
-			t.Fatalf("apply: %v", err)
-		}
-	}
-	if logins, _ := stub.counts(); logins != 1 {
-		t.Errorf("signed in %d times, want 1", logins)
 	}
 }

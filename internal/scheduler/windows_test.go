@@ -3,6 +3,7 @@ package scheduler
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -13,544 +14,503 @@ import (
 	"github.com/JaiMistry/autothrottle/internal/schedule"
 )
 
-// fakeController is a fully managed client: it records what it's put
-// into and reports whatever state the test sets.
-type fakeController struct {
-	fakeLimiter
-	mu      sync.Mutex
-	applied []clients.Desired
-	state   clients.ClientState
-	cleared int
+// fakeClient is a download client with its own scheduler and alternative
+// speed.
+type fakeClient struct {
+	mu          sync.Mutex
+	limits      clients.Limits
+	alternative *clients.Limits
+	sent        int
+	scheduler   bool
+	stuck       bool // turning it off does nothing
+	asked       int
+	err         error
 }
 
-func (f *fakeController) Inspect(context.Context, string, string, string) (clients.ClientState, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return f.state, nil
+func (f *fakeClient) SetLimits(_ context.Context, _, _, _ string, down, up int64) error {
+	return f.SetAlternative(context.Background(), "", "", "", clients.Limits{DownloadKBps: down, UploadKBps: up}, nil)
 }
 
-func (f *fakeController) Apply(_ context.Context, _, _, _ string, want clients.Desired) error {
+func (f *fakeClient) SetAlternative(_ context.Context, _, _, _ string, normal clients.Limits, alternative *clients.Limits) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.applied = append(f.applied, want)
-	// The client now holds what it was given.
-	f.state.Normal = want.Normal
-	if want.Alternative != nil {
-		f.state.Alternative = *want.Alternative
+	if f.err != nil {
+		return f.err
 	}
-	if want.AlternativeOn != nil {
-		f.state.AlternativeOn = *want.AlternativeOn
-	}
+	f.limits, f.alternative = normal, alternative
+	f.sent++
 	return nil
 }
 
-func (f *fakeController) ClearConflicts(context.Context, string, string, string) error {
+func (f *fakeClient) SchedulerOn(context.Context, string, string, string) (bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.cleared++
-	f.state.Scheduler, f.state.AlternativeOn = "", false
-	return nil
+	f.asked++
+	return f.scheduler, f.err
 }
 
-func (f *fakeController) last(t *testing.T) clients.Desired {
-	t.Helper()
+func (f *fakeClient) TurnOffScheduler(context.Context, string, string, string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if len(f.applied) == 0 {
-		t.Fatal("nothing was applied")
+	if !f.stuck {
+		f.scheduler = false
 	}
-	return f.applied[len(f.applied)-1]
+	return f.err
 }
 
-func (f *fakeController) count() int {
+// inForce is what the client is running at.
+func (f *fakeClient) inForce() clients.Limits {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return len(f.applied)
+	if f.alternative != nil {
+		return *f.alternative
+	}
+	return f.limits
 }
 
-func (f *fakeController) set(fn func(*clients.ClientState)) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	fn(&f.state)
+// week is a scheduler on a clock the test moves, with one downloader and
+// one server mapped to it.
+type week struct {
+	*testing.T
+	s        *Scheduler
+	db       *db.DB
+	client   *fakeClient
+	at       time.Time
+	ms, dl   int64
+	seenLogs int
 }
 
-func withController(s *Scheduler) *fakeController {
-	c := &fakeController{}
-	s.controllerFor = func(string) clients.Controller { return c }
-	return c
-}
+func rates(down, up int64) clients.Limits { return clients.Limits{DownloadKBps: down, UploadKBps: up} }
 
-// allDay is in force whenever a test runs.
-func allDay(down, up int64, throttle bool) schedule.Window {
-	return schedule.Window{Days: schedule.EveryDay, Start: 0, End: 0, DownloadKBps: down, UploadKBps: up, Throttle: throttle}
-}
+var (
+	nightWindow = schedule.Window{Name: "Night window", Days: schedule.EveryDay, Start: 0, End: 7 * 60}
+	workWindow  = schedule.Window{Name: "Work hours", Days: schedule.Weekdays, Start: 9 * 60, End: 17 * 60, DownloadKBps: 4000, UploadKBps: 50, Throttle: true}
+	unlimited   = rates(0, 0)
+	defaults    = rates(9000, 800)
+	throttled   = rates(500, 100)
+)
 
-func addWindow(t *testing.T, database *db.DB, dlID int64, w schedule.Window) int64 {
+// newWeek starts at the given time; 2026-12-25 is a Friday.
+func newWeek(t *testing.T, at string, windows ...schedule.Window) *week {
 	t.Helper()
-	id, err := database.CreateWindow(dlID, w)
-	if err != nil {
-		t.Fatalf("creating window: %v", err)
-	}
-	return id
-}
-
-func mapped(t *testing.T, database *db.DB, msID, dlID int64) {
-	t.Helper()
-	if _, err := database.CreateMapping(msID, dlID); err != nil {
-		t.Fatalf("creating mapping: %v", err)
-	}
-}
-
-func wantEvent(t *testing.T, database *db.DB, contains string) {
-	t.Helper()
-	events, err := database.ListEvents(50)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, e := range events {
-		if strings.Contains(e.Message, contains) {
-			return
-		}
-	}
-	t.Errorf("no event containing %q in %d events", contains, len(events))
-}
-
-func countEvents(t *testing.T, database *db.DB, contains string) int {
-	t.Helper()
-	events, err := database.ListEvents(200)
-	if err != nil {
-		t.Fatal(err)
-	}
-	n := 0
-	for _, e := range events {
-		if strings.Contains(e.Message, contains) {
-			n++
-		}
-	}
-	return n
-}
-
-// Without windows or alternative speed, a downloader is set exactly as
-// before: its limits only, through the plain limiter.
-func TestUnmanagedDownloaderKeepsTheOldWrites(t *testing.T) {
-	s, database, limiter := newTestScheduler(t)
-	controller := withController(s)
-	_, _ = addServerAndDownloader(t, database)
-	s.resolve(context.Background())
-	if got := limiter.snapshot(); len(got) != 1 {
-		t.Fatalf("limiter calls = %+v", got)
-	}
-	if controller.count() != 0 {
-		t.Fatal("an unmanaged downloader was fully managed")
-	}
-}
-
-// A window's rates replace Default, and alternative speed is kept off so
-// they apply.
-func TestWindowReplacesDefault(t *testing.T) {
-	s, database, limiter := newTestScheduler(t)
-	controller := withController(s)
-	_, dlID := addServerAndDownloader(t, database)
-	addWindow(t, database, dlID, allDay(3000, 700, true))
-
-	s.resolve(context.Background())
-	got := controller.last(t)
-	if got.Normal != (clients.Limits{DownloadKBps: 3000, UploadKBps: 700}) || got.Alternative != nil || got.AlternativeOn == nil || *got.AlternativeOn {
-		t.Fatalf("applied %+v", got)
-	}
-	if len(limiter.snapshot()) != 0 {
-		t.Fatal("a managed downloader went through the plain limiter")
-	}
-	state := s.State(dlID)
-	if state.Window != "00:00–00:00" || state.DownloadKBps != 3000 || state.Until.IsZero() || state.Then == "" {
-		t.Fatalf("state = %+v", state)
-	}
-	wantEvent(t, database, "applied qbit's 00:00–00:00 window rate")
-}
-
-// Throttling never raises a limit: the window's slower download stays,
-// and the throttle still caps the window's unlimited upload.
-func TestThrottleInsideAWindowTakesTheLowerLimit(t *testing.T) {
 	s, database, _ := newTestScheduler(t)
-	controller := withController(s)
-	msID, dlID := addServerAndDownloader(t, database) // Throttled 500 / 100
-	mapped(t, database, msID, dlID)
-	addWindow(t, database, dlID, allDay(300, 0, true))
-
-	s.HandleSessionEvent(msID, clients.Session{Key: "a"}, true)
-	s.resolve(context.Background())
-	if got := controller.last(t).Normal; got != (clients.Limits{DownloadKBps: 300, UploadKBps: 100}) {
-		t.Fatalf("throttled to %+v", got)
+	w := &week{T: t, s: s, db: database, client: &fakeClient{}}
+	s.limiterFor = func(string) clients.RateLimiter { return w.client }
+	s.speederFor = func(string) clients.AlternativeSpeeder { return w.client }
+	s.switchFor = func(string) clients.SchedulerSwitch { return w.client }
+	s.now = func() time.Time { return w.at }
+	w.ms, w.dl = addServerAndDownloader(t, database)
+	if _, err := database.CreateMapping(w.ms, w.dl); err != nil {
+		t.Fatal(err)
 	}
-	if !s.State(dlID).Throttled {
-		t.Fatal("not throttled")
-	}
-
-	s.HandleSessionEvent(msID, clients.Session{Key: "a"}, false)
-	s.resolve(context.Background())
-	if got := controller.last(t).Normal; got != (clients.Limits{DownloadKBps: 300}) {
-		t.Fatalf("restored to %+v", got)
-	}
-	wantEvent(t, database, "restored qbit's 00:00–00:00 window rate (nothing mapped is playing)")
+	w.save(func(dl *db.Downloader) { dl.DefaultDownloadLimit, dl.DefaultUploadLimit = 9000, 800 }, windows...)
+	w.moveTo(at)
+	return w
 }
 
-// Throttling never raises a limit, outside windows too: a Throttled rate
-// higher than Default, or unlimited, leaves Default's. (Before windows,
-// Throttled replaced Default outright.)
-func TestThrottleNeverRaisesDefault(t *testing.T) {
-	s, database, limiter := newTestScheduler(t)
-	msID, dlID := addServerAndDownloader(t, database) // Throttled 500 / 100
-	mapped(t, database, msID, dlID)
-	dl, err := database.GetDownloader(dlID)
+func (w *week) save(change func(*db.Downloader), windows ...schedule.Window) {
+	w.Helper()
+	dl, err := w.db.GetDownloader(w.dl)
 	if err != nil {
-		t.Fatal(err)
+		w.Fatal(err)
 	}
-	dl.DefaultDownloadLimit = 300
-	if err := database.UpdateDownloader(dl); err != nil {
-		t.Fatal(err)
-	}
-
-	s.HandleSessionEvent(msID, clients.Session{Key: "a"}, true)
-	s.resolve(context.Background())
-	calls := limiter.snapshot()
-	if got := calls[len(calls)-1]; got.download != 300 || got.upld != 100 {
-		t.Fatalf("throttled to %d / %d, want Default's 300 down and Throttled's 100 up", got.download, got.upld)
-	}
-
-	dl.BackupDownloadLimit = 0
-	if err := database.UpdateDownloader(dl); err != nil {
-		t.Fatal(err)
-	}
-	s.resolve(context.Background())
-	calls = limiter.snapshot()
-	if got := calls[len(calls)-1]; got.download != 300 {
-		t.Fatalf("an unlimited Throttled rate gave %d down, want Default's 300", got.download)
+	change(&dl)
+	if _, err := w.db.SaveDownloader(dl, windows); err != nil {
+		w.Fatal(err)
 	}
 }
 
-// A window that says don't throttle lets playback through, and says so.
-func TestWindowThatDoesNotThrottle(t *testing.T) {
-	s, database, _ := newTestScheduler(t)
-	controller := withController(s)
-	msID, dlID := addServerAndDownloader(t, database)
-	mapped(t, database, msID, dlID)
-	addWindow(t, database, dlID, schedule.Window{Name: "Night", Days: schedule.EveryDay, Throttle: false})
+func (w *week) resolve() { w.s.resolve(context.Background()) }
 
-	s.resolve(context.Background())
-	before := controller.count()
-	s.HandleSessionEvent(msID, clients.Session{Key: "a"}, true)
-	s.resolve(context.Background())
-
-	state := s.State(dlID)
-	if state.Throttled || !state.Suppressed || state.Window != "Night" {
-		t.Fatalf("state = %+v", state)
+func (w *week) moveTo(at string) {
+	w.Helper()
+	var err error
+	if w.at, err = time.ParseInLocation("2006-01-02 15:04", at, time.Local); err != nil {
+		w.Fatal(err)
 	}
-	if controller.count() != before {
-		t.Fatal("the client was written for a throttle that didn't happen")
-	}
-	if since, ok := s.ThrottlingSince(); ok {
-		t.Fatalf("throttle history opened at %v", since)
-	}
-	wantEvent(t, database, "not throttling qbit while Plex plays: its Night window allows it")
+	w.resolve()
 }
 
-// With alternative speed, Default stays in the ordinary limits and the
-// throttle lives in the alternative ones, switched on while playing.
+func (w *week) play(on bool) {
+	w.s.HandleSessionEvent(w.ms, clients.Session{Key: "a"}, on)
+	w.resolve()
+}
+
+func (w *week) wantRates(want clients.Limits) {
+	w.Helper()
+	if got := w.client.inForce(); got != want {
+		w.Errorf("%s: running at %v, want %v", w.at.Format("Mon 15:04"), got, want)
+	}
+}
+
+// wantLogs checks the lines since the last call, oldest first. A line
+// about a window is written "[window] line".
+func (w *week) wantLogs(want ...string) {
+	w.Helper()
+	events, err := w.db.ListEvents(200)
+	if err != nil {
+		w.Fatal(err)
+	}
+	var got []string
+	for _, e := range events[:len(events)-w.seenLogs] {
+		line := e.Message
+		if e.WindowName.Valid {
+			line = "[" + e.WindowName.String + "] " + line
+		}
+		got = append(got, line)
+	}
+	slices.Reverse(got)
+	w.seenLogs = len(events)
+	if !slices.Equal(got, want) {
+		w.Errorf("%s: logged\n  %s\nwant\n  %s", w.at.Format("Mon 15:04"), strings.Join(got, "\n  "), strings.Join(want, "\n  "))
+	}
+}
+
+func TestAWeekdayOfWindows(t *testing.T) {
+	w := newWeek(t, "2026-12-24 23:59", nightWindow, workWindow)
+	w.wantRates(defaults)
+	w.wantLogs("restored default rate for qbit (nothing mapped is playing)")
+	if st := w.s.State(w.dl); st.Window != "" || st.Next != "Night window" || st.NextAt.Format("Mon 15:04") != "Fri 00:00" {
+		t.Errorf("waiting: %+v", st)
+	}
+
+	w.moveTo("2026-12-25 00:00")
+	w.wantRates(unlimited)
+	w.wantLogs("[Night window] Night window started for qbit: Unlimited until 7:00 AM")
+	if st := w.s.State(w.dl); st.Window != "Night window" || st.Until.Format("Mon 15:04") != "Fri 07:00" || st.Next != "" || st.Throttled {
+		t.Errorf("in it: %+v", st)
+	}
+	// Nothing changed, nothing sent.
+	sent := w.client.sent
+	w.moveTo("2026-12-25 03:00")
+	if w.client.sent != sent {
+		t.Error("sent again inside the same window")
+	}
+
+	w.moveTo("2026-12-25 07:00")
+	w.wantRates(defaults)
+	w.wantLogs("[Night window] Night window ended for qbit: back to Default")
+	w.moveTo("2026-12-25 09:00")
+	w.wantRates(rates(4000, 50))
+	w.wantLogs("[Work hours] Work hours started for qbit: ↑ 50 / ↓ 4,000 KB/s until 5:00 PM")
+	// Saturday has no work hours.
+	w.moveTo("2026-12-26 09:00")
+	w.wantRates(defaults)
+	if _, throttling := w.s.ThrottlingSince(); throttling {
+		t.Error("a window counts as throttling")
+	}
+}
+
+// Don't throttle: the window's rates hold while something plays, and the
+// throttle takes over when it ends.
+func TestAWindowThatDoesNotThrottle(t *testing.T) {
+	w := newWeek(t, "2026-12-25 01:00", nightWindow)
+	w.wantLogs("[Night window] applied Night window to qbit: Unlimited until 7:00 AM")
+	sent := w.client.sent
+	w.play(true)
+	w.resolve()
+	w.wantRates(unlimited)
+	w.wantLogs("[Night window] qbit not throttled: Night window says don't throttle")
+	if st := w.s.State(w.dl); st.Throttled || st.Suppressed != "Plex" || w.client.sent != sent {
+		t.Errorf("while playing: %+v, sent %d", st, w.client.sent-sent)
+	}
+	w.moveTo("2026-12-25 07:00")
+	w.wantRates(throttled)
+	w.wantLogs("[Night window] Night window ended for qbit: throttled because Plex is playing")
+	w.play(false)
+	w.wantRates(defaults)
+
+	// Starting while throttled lets go.
+	w.play(true)
+	w.wantLogs("restored default rate for qbit (nothing mapped is playing)", "throttled qbit because Plex is playing")
+	w.moveTo("2026-12-26 00:00")
+	w.wantRates(unlimited)
+	w.wantLogs("[Night window] Night window started for qbit: Unlimited until 7:00 AM", "[Night window] qbit not throttled: Night window says don't throttle")
+}
+
+// Throttle: the lower of the two in each direction, so a window slower
+// than the throttle is never sped up by it.
+func TestThrottlingInsideAWindowNeverRaisesIt(t *testing.T) {
+	w := newWeek(t, "2026-12-25 09:00", workWindow)
+	w.wantLogs("[Work hours] Work hours started for qbit: ↑ 50 / ↓ 4,000 KB/s until 5:00 PM")
+	w.play(true)
+	w.wantRates(rates(500, 50))
+	w.play(false)
+	w.wantRates(rates(4000, 50))
+	w.wantLogs("throttled qbit because Plex is playing", "[Work hours] restored qbit's Work hours rate (nothing mapped is playing)")
+	// Through its start and end while playing.
+	w.moveTo("2026-12-25 08:00")
+	w.play(true)
+	w.wantRates(throttled)
+	w.moveTo("2026-12-25 09:00")
+	w.wantRates(rates(500, 50))
+	w.moveTo("2026-12-25 17:00")
+	w.wantRates(throttled)
+	w.wantLogs(
+		"[Work hours] Work hours ended for qbit: back to Default",
+		"throttled qbit because Plex is playing",
+		"[Work hours] Work hours started for qbit: throttled because Plex is playing",
+		"[Work hours] Work hours ended for qbit: throttled because Plex is playing")
+}
+
+// A window with the same rates as Default still says it started and ended.
+func TestAWindowAtTheDefaultRatesIsStillLogged(t *testing.T) {
+	same := nightWindow
+	same.DownloadKBps, same.UploadKBps = 9000, 800
+	w := newWeek(t, "2026-12-24 23:00", same)
+	w.moveTo("2026-12-25 00:00")
+	w.moveTo("2026-12-25 07:00")
+	w.wantLogs("restored default rate for qbit (nothing mapped is playing)",
+		"[Night window] Night window started for qbit: ↑ 800 / ↓ 9,000 KB/s until 7:00 AM",
+		"[Night window] Night window ended for qbit: back to Default")
+}
+
+func TestDisablingThrottlingSuspendsWindows(t *testing.T) {
+	w := newWeek(t, "2026-12-25 01:00", nightWindow)
+	w.s.SetPaused(context.Background(), true)
+	w.wantRates(defaults)
+	if st := w.s.State(w.dl); st.Window != "" || st.Next != "" {
+		t.Errorf("paused: %+v", st)
+	}
+	w.wantLogs("[Night window] applied Night window to qbit: Unlimited until 7:00 AM", "restored default rate for qbit (throttling is disabled)")
+	if w.s.windowsMoved(w.at) {
+		t.Error("the clock would resolve every minute")
+	}
+	w.s.SetPaused(context.Background(), false)
+	w.wantRates(unlimited)
+	w.s.Release(context.Background())
+	w.wantRates(defaults)
+}
+
+// The client's own scheduler: windows stop, playback still throttles, and
+// it is logged once.
+func TestAClientsOwnSchedulerStopsItsWindows(t *testing.T) {
+	const warning = "qbit's own scheduler is on (“Schedule the use of alternative rate limits”), so its schedule here isn't being applied"
+	w := newWeek(t, "2026-12-25 01:00", nightWindow)
+	w.wantLogs("[Night window] applied Night window to qbit: Unlimited until 7:00 AM")
+	w.client.scheduler = true
+	w.s.checkSchedulers(context.Background())
+	w.s.checkSchedulers(context.Background())
+	w.resolve()
+	w.wantRates(defaults)
+	w.wantLogs(warning)
+	if st := w.s.State(w.dl); !st.Conflict || st.Window != "" {
+		t.Errorf("in conflict: %+v", st)
+	}
+	w.play(true)
+	w.wantRates(throttled)
+	w.play(false)
+	w.wantRates(defaults)
+	w.wantLogs("throttled qbit because Plex is playing", "restored default rate for qbit (nothing mapped is playing)")
+
+	// Off again: found by the next look, however it was done.
+	w.client.scheduler = false
+	w.s.checkSchedulers(context.Background())
+	w.resolve()
+	w.wantRates(unlimited)
+	w.wantLogs("[Night window] applied Night window to qbit: Unlimited until 7:00 AM")
+
+	// On just before one starts: looked for then, not up to a minute later.
+	w.moveTo("2026-12-25 08:00")
+	w.client.scheduler = true
+	w.moveTo("2026-12-26 00:00")
+	w.wantRates(defaults)
+	w.wantLogs("[Night window] Night window ended for qbit: back to Default", warning)
+
+	// Without windows there is nothing to be in conflict with.
+	w.save(func(*db.Downloader) {})
+	w.resolve()
+	if st := w.s.State(w.dl); st.Conflict {
+		t.Error("still in conflict without windows")
+	}
+	asked := w.client.asked
+	w.s.checkSchedulers(context.Background())
+	if w.client.asked != asked {
+		t.Error("asked a downloader with no windows")
+	}
+}
+
+func TestTurningOffAClientsScheduler(t *testing.T) {
+	w := newWeek(t, "2026-12-25 01:00", nightWindow)
+	w.client.scheduler = true
+	w.s.checkSchedulers(context.Background())
+	w.resolve()
+	w.wantLogs("[Night window] applied Night window to qbit: Unlimited until 7:00 AM",
+		"qbit's own scheduler is on (“Schedule the use of alternative rate limits”), so its schedule here isn't being applied")
+	dl, _ := w.db.GetDownloader(w.dl)
+
+	w.client.stuck = true
+	if err := w.s.TurnOffScheduler(context.Background(), dl); err == nil {
+		t.Error("said it worked while it was still on")
+	}
+	w.client.stuck = false
+	if err := w.s.TurnOffScheduler(context.Background(), dl); err != nil {
+		t.Fatal(err)
+	}
+	w.resolve()
+	w.wantRates(unlimited)
+	if w.s.State(w.dl).Conflict {
+		t.Error("still in conflict")
+	}
+	w.wantLogs("turned off qBittorrent's alternative speed schedule from AutoThrottle", "[Night window] applied Night window to qbit: Unlimited until 7:00 AM")
+
+	// Outside a window the rates go out again too, quietly: the schedule
+	// may have left its own.
+	w.moveTo("2026-12-25 08:00")
+	sent := w.client.sent
+	if err := w.s.TurnOffScheduler(context.Background(), dl); err != nil {
+		t.Fatal(err)
+	}
+	w.resolve()
+	if w.client.sent <= sent {
+		t.Error("the default rates weren't sent again")
+	}
+	w.wantLogs("[Night window] Night window ended for qbit: back to Default", "turned off qBittorrent's alternative speed schedule from AutoThrottle")
+
+	// Other details than the saved ones are someone trying them out.
+	other := dl
+	other.URL = "http://elsewhere"
+	w.client.scheduler = true
+	if on, err := w.s.CheckScheduler(context.Background(), other); err != nil || !on || w.s.State(w.dl).Conflict {
+		t.Errorf("checking another address: %v, %v, conflict %v", on, err, w.s.State(w.dl).Conflict)
+	}
+	if on, err := w.s.CheckScheduler(context.Background(), dl); err != nil || !on || !w.s.State(w.dl).Conflict {
+		t.Errorf("checking the saved one: %v, %v, conflict %v", on, err, w.s.State(w.dl).Conflict)
+	}
+}
+
+// If the client can't be asked, its window isn't applied on a guess: it
+// reads as failing and is tried again.
+func TestAWindowWaitsForAnUnreachableClient(t *testing.T) {
+	w := newWeek(t, "2026-12-24 23:00", nightWindow)
+	w.client.err = errors.New("connection refused")
+	w.moveTo("2026-12-25 00:00")
+	if st := w.s.State(w.dl); st.Failure == "" {
+		t.Errorf("unreachable: %+v", st)
+	}
+	w.client.err = nil
+	w.resolve()
+	w.wantRates(unlimited)
+	w.wantLogs("restored default rate for qbit (nothing mapped is playing)",
+		"couldn't check qbit's own scheduler: connection refused",
+		"[Night window] Night window started for qbit: Unlimited until 7:00 AM")
+}
+
 func TestAlternativeSpeedCarriesTheThrottle(t *testing.T) {
-	s, database, _ := newTestScheduler(t)
-	controller := withController(s)
-	msID, dlID := addServerAndDownloader(t, database)
-	mapped(t, database, msID, dlID)
-	dl, err := database.GetDownloader(dlID)
-	if err != nil {
-		t.Fatal(err)
+	w := newWeek(t, "2026-12-25 08:00", nightWindow, workWindow)
+	w.save(func(dl *db.Downloader) { dl.AlternativeSpeed = true }, nightWindow, workWindow)
+	w.play(true)
+	if w.client.alternative == nil || *w.client.alternative != throttled || w.client.limits != defaults {
+		t.Fatalf("throttled: %v under %v", w.client.alternative, w.client.limits)
 	}
-	dl.DefaultDownloadLimit, dl.AlternativeSpeed = 9000, true
-	if err := database.UpdateDownloader(dl); err != nil {
-		t.Fatal(err)
+	// A window starting under it changes both.
+	w.moveTo("2026-12-25 09:00")
+	if w.client.alternative == nil || *w.client.alternative != rates(500, 50) || w.client.limits != rates(4000, 50) {
+		t.Errorf("in a window: %v under %v", w.client.alternative, w.client.limits)
 	}
+	w.play(false)
+	if w.client.alternative != nil {
+		t.Error("still on alternative speed after the throttle")
+	}
+	w.wantRates(rates(4000, 50))
 
-	s.resolve(context.Background())
-	got := controller.last(t)
-	if got.Normal.DownloadKBps != 9000 || *got.Alternative != (clients.Limits{DownloadKBps: 500, UploadKBps: 100}) || *got.AlternativeOn {
-		t.Fatalf("idle: %+v", got)
+	// Turning the option off while throttled leaves it too.
+	w.play(true)
+	w.save(func(dl *db.Downloader) { dl.AlternativeSpeed = false }, nightWindow, workWindow)
+	w.resolve()
+	if w.client.alternative != nil {
+		t.Error("still on alternative speed with the option off")
 	}
+	w.wantRates(rates(500, 50))
 
-	s.HandleSessionEvent(msID, clients.Session{Key: "a"}, true)
-	s.resolve(context.Background())
-	got = controller.last(t)
-	if got.Normal.DownloadKBps != 9000 || !*got.AlternativeOn {
-		t.Fatalf("playing: %+v", got)
-	}
-	if state := s.State(dlID); !state.Throttled || state.DownloadKBps != 500 {
-		t.Fatalf("state = %+v", state)
+	// Even when the first try fails.
+	w.save(func(dl *db.Downloader) { dl.AlternativeSpeed = true }, nightWindow, workWindow)
+	w.resolve()
+	w.client.err = errors.New("busy")
+	w.save(func(dl *db.Downloader) { dl.AlternativeSpeed = false }, nightWindow, workWindow)
+	w.resolve()
+	w.client.err = nil
+	w.resolve()
+	if w.client.alternative != nil {
+		t.Error("a failure in between left it on")
 	}
 }
 
-// Deluge has no alternative speed: managed, it's only given its limits.
-func TestManagedWithoutAlternativeSpeed(t *testing.T) {
-	s, database, _ := newTestScheduler(t)
-	controller := withController(s)
-	dlID, err := database.CreateDownloader(db.Downloader{Name: "deluge", Type: "deluge", URL: "http://deluge.invalid", Enabled: true})
-	if err != nil {
-		t.Fatal(err)
-	}
-	addWindow(t, database, dlID, allDay(100, 50, true))
-	s.resolve(context.Background())
-	if got := controller.last(t); got.AlternativeOn != nil || got.Alternative != nil || got.Normal.DownloadKBps != 100 {
-		t.Fatalf("applied %+v", got)
-	}
-}
-
-// Leaving, AutoThrottle restores Default even inside a window: nothing
-// would be left to end it.
-func TestExitRestoresDefaultInsideAWindow(t *testing.T) {
-	s, database, _ := newTestScheduler(t)
-	controller := withController(s)
-	_, dlID := addServerAndDownloader(t, database)
-	addWindow(t, database, dlID, allDay(100, 50, true))
-	s.resolve(context.Background())
-	s.Release(context.Background())
-	if got := controller.last(t).Normal; got != (clients.Limits{}) {
-		t.Fatalf("on exit: %+v", got)
-	}
-}
-
-// The clock notices a window that has started or gone.
-func TestWindowsMoved(t *testing.T) {
-	s, database, _ := newTestScheduler(t)
-	withController(s)
-	_, dlID := addServerAndDownloader(t, database)
-	s.resolve(context.Background())
-	now := time.Now()
-	if s.windowsMoved(now) {
-		t.Fatal("moved with no windows")
-	}
-	windowID := addWindow(t, database, dlID, allDay(100, 0, true))
-	if !s.windowsMoved(now) {
-		t.Fatal("a window in force went unnoticed")
-	}
-	s.resolve(context.Background())
-	if s.windowsMoved(now) {
-		t.Fatal("moved once applied")
-	}
-	if err := database.DeleteWindow(dlID, windowID); err != nil {
-		t.Fatal(err)
-	}
-	if !s.windowsMoved(now) {
-		t.Fatal("a removed window went unnoticed")
-	}
-}
-
-func TestNextEdge(t *testing.T) {
-	s, database, _ := newTestScheduler(t)
-	_, dlID := addServerAndDownloader(t, database)
-	from := time.Date(2026, 10, 21, 8, 0, 0, 0, time.Local)
-	if _, ok := s.nextEdge(from); ok {
-		t.Fatal("an edge with no windows")
-	}
-	addWindow(t, database, dlID, schedule.Window{Days: schedule.EveryDay, Start: 9 * 60, End: 17 * 60, Throttle: true})
-	next, ok := s.nextEdge(from)
-	if want := time.Date(2026, 10, 21, 9, 0, 0, 0, time.Local); !ok || !next.Equal(want) {
-		t.Fatalf("next edge %v %v, want %v", next, ok, want)
-	}
-}
-
-// A managed downloader changed from outside is put back, and the change
-// logged; a reading taken before the last apply isn't mistaken for one.
-func TestChangesOutsideAreSetBack(t *testing.T) {
-	s, database, _ := newTestScheduler(t)
-	controller := withController(s)
-	_, dlID := addServerAndDownloader(t, database)
-	addWindow(t, database, dlID, allDay(100, 50, true))
-	s.resolve(context.Background())
-	dl, _ := database.GetDownloader(dlID)
-
-	s.inspectOne(context.Background(), dl, true)
-	if controller.count() != 1 {
-		t.Fatal("put back with nothing changed")
-	}
-
-	controller.set(func(st *clients.ClientState) { st.Normal.DownloadKBps = 99999; st.AlternativeOn = true })
-	s.inspectOne(context.Background(), dl, true)
-	if controller.count() != 2 || controller.last(t).Normal.DownloadKBps != 100 || *controller.last(t).AlternativeOn {
-		t.Fatalf("not put back: %+v", controller.last(t))
-	}
-	wantEvent(t, database, "qbit's limits were changed outside AutoThrottle, so they were set back")
-
-	// Unmanaged downloaders are only read, never corrected.
-	controller.set(func(st *clients.ClientState) { st.Normal.DownloadKBps = 1 })
-	s.inspectOne(context.Background(), dl, false)
-	if controller.count() != 2 {
-		t.Fatal("an unmanaged downloader was corrected")
-	}
-}
-
-// The client's own scheduler is reported once, shown on the Dashboard,
-// and cleared on request.
-func TestConflictReportedAndCleared(t *testing.T) {
-	s, database, _ := newTestScheduler(t)
-	controller := withController(s)
-	_, dlID := addServerAndDownloader(t, database)
-	s.resolve(context.Background())
-	dl, _ := database.GetDownloader(dlID)
-
-	if err := s.ClearConflicts(context.Background(), dlID); !errors.Is(err, ErrNoConflict) {
-		t.Fatalf("clearing nothing: %v", err)
-	}
-
-	controller.set(func(st *clients.ClientState) { st.Scheduler = "alternative speed schedule" })
-	s.inspectOne(context.Background(), dl, false)
-	s.inspectOne(context.Background(), dl, false)
-	if c := s.State(dlID).Conflict; !strings.Contains(c, "qbit's own alternative speed schedule is on") {
-		t.Fatalf("conflict = %q", c)
-	}
-	if n := countEvents(t, database, "alternative speed schedule is on"); n != 1 {
-		t.Fatalf("warned %d times", n)
-	}
-
-	if err := s.ClearConflicts(context.Background(), dlID); err != nil {
-		t.Fatal(err)
-	}
-	if controller.cleared != 1 || s.State(dlID).Conflict != "" {
-		t.Fatalf("cleared %d, conflict %q", controller.cleared, s.State(dlID).Conflict)
-	}
-	wantEvent(t, database, "turned off qbit's alternative speed schedule from AutoThrottle")
-}
-
-// Alternative speed left on is a conflict only where AutoThrottle doesn't
-// switch it itself.
-func TestAlternativeSpeedOnIsAConflictWhenUnmanaged(t *testing.T) {
-	dl := db.Downloader{Name: "qbit"}
-	on := clients.ClientState{AlternativeOn: true}
-	if conflictFor(dl, on, false) == "" {
-		t.Error("unmanaged: no conflict")
-	}
-	if conflictFor(dl, on, true) != "" {
-		t.Error("managed: a conflict")
-	}
-}
-
-func TestLowerLimit(t *testing.T) {
-	for _, tc := range []struct{ a, b, want int64 }{
-		{0, 0, 0}, {500, 0, 500}, {0, 300, 300}, {500, 300, 300}, {200, 300, 200},
-	} {
-		if got := lowerLimit(tc.a, tc.b); got != tc.want {
-			t.Errorf("lowerLimit(%d, %d) = %d, want %d", tc.a, tc.b, got, tc.want)
+// Turned off or deleted, a downloader gets Default back: no one would end
+// its window, or its alternative speed, for it.
+func TestARemovedDownloaderLeavesItsWindow(t *testing.T) {
+	for name, playing := range map[string]bool{"in a window": false, "on alternative speed": true} {
+		for how, remove := range map[string]func(*week){
+			"turned off": func(w *week) {
+				w.save(func(dl *db.Downloader) { dl.Enabled = false }, workWindow)
+			},
+			"deleted": func(w *week) { _ = w.db.DeleteDownloader(w.dl) },
+		} {
+			t.Run(name+" "+how, func(t *testing.T) {
+				w := newWeek(t, "2026-12-25 08:00", workWindow)
+				w.save(func(dl *db.Downloader) { dl.AlternativeSpeed = true }, workWindow)
+				w.play(playing)
+				w.moveTo("2026-12-25 09:00")
+				remove(w)
+				w.resolve()
+				if w.client.alternative != nil || w.client.limits != defaults {
+					t.Errorf("left at %v, alternative %v", w.client.limits, w.client.alternative)
+				}
+			})
 		}
 	}
 }
 
-func TestReady(t *testing.T) {
-	s, database, _ := newTestScheduler(t)
-	controller := withController(s)
-	_, dlID := addServerAndDownloader(t, database)
-	dl, _ := database.GetDownloader(dlID)
-
-	controller.set(func(st *clients.ClientState) { st.AlternativeOn = true })
-	if err := s.Ready(context.Background(), dl); err != nil {
-		t.Fatalf("alternative speed on: %v", err)
-	}
-	controller.set(func(st *clients.ClientState) { st.Scheduler = "alternative speed schedule" })
-	err := s.Ready(context.Background(), dl)
-	if !errors.Is(err, ErrNotReady) || !strings.Contains(err.Error(), "qbit's own alternative speed schedule is on") {
-		t.Fatalf("scheduler on: %v", err)
-	}
-	s.controllerFor = func(string) clients.Controller { return nil }
-	if err := s.Ready(context.Background(), dl); err == nil || errors.Is(err, ErrNotReady) {
-		t.Fatalf("no controller: %v", err)
-	}
+// Editing a window while it's in force sends its new rates at once.
+func TestEditingAWindowInForce(t *testing.T) {
+	w := newWeek(t, "2026-12-25 01:00", nightWindow)
+	edited := nightWindow
+	edited.DownloadKBps = 2000
+	w.save(func(*db.Downloader) {}, edited)
+	w.resolve()
+	w.wantRates(rates(2000, 0))
+	w.wantLogs("[Night window] applied Night window to qbit: Unlimited until 7:00 AM", "updated rate limits for qbit")
 }
 
-// Turned off or deleted inside a time window, a downloader gets Default
-// back: no one would end the window for it. Alternative speed goes off
-// too, where AutoThrottle managed it.
-func TestRemovingADownloaderInsideAWindowRestoresDefault(t *testing.T) {
-	for name, remove := range map[string]func(*db.DB, db.Downloader) error{
-		"turned off": func(d *db.DB, dl db.Downloader) error { dl.Enabled = false; return d.UpdateDownloader(dl) },
-		"deleted":    func(d *db.DB, dl db.Downloader) error { return d.DeleteDownloader(dl.ID) },
-	} {
-		t.Run(name, func(t *testing.T) {
-			s, database, _ := newTestScheduler(t)
-			controller := withController(s)
-			_, dlID := addServerAndDownloader(t, database)
-			addWindow(t, database, dlID, allDay(3000, 700, true))
-			s.resolve(context.Background())
-			if got := controller.last(t); got.Normal.DownloadKBps != 3000 {
-				t.Fatalf("not in the window to begin with: %+v", got)
-			}
-
-			dl, _ := database.GetDownloader(dlID)
-			if err := remove(database, dl); err != nil {
-				t.Fatal(err)
-			}
-			s.resolve(context.Background())
-			got := controller.last(t)
-			want := clients.Limits{DownloadKBps: dl.DefaultDownloadLimit, UploadKBps: dl.DefaultUploadLimit}
-			if controller.count() != 2 || got.Normal != want || got.AlternativeOn == nil || *got.AlternativeOn {
-				t.Errorf("%d applies, last %+v, want Default with alternative speed off", controller.count(), got)
-			}
-			s.resolve(context.Background())
-			if controller.count() != 2 {
-				t.Errorf("restored more than once")
-			}
-		})
-	}
-}
-
-// A new address, type or login is set up again inside a window too.
-func TestAChangedConnectionReappliesTheWindow(t *testing.T) {
+// The clock resolves by itself when a window starts and ends.
+func TestTheClockFollowsTheWindows(t *testing.T) {
 	s, database, _ := newTestScheduler(t)
-	controller := withController(s)
+	client := &fakeClient{}
+	s.limiterFor = func(string) clients.RateLimiter { return client }
+	s.switchFor = func(string) clients.SchedulerSwitch { return client }
+	s.speederFor = func(string) clients.AlternativeSpeeder { return nil }
 	_, dlID := addServerAndDownloader(t, database)
-	addWindow(t, database, dlID, allDay(3000, 700, true))
-	s.resolve(context.Background())
-
 	dl, _ := database.GetDownloader(dlID)
-	dl.URL = "http://elsewhere:8080"
-	if err := database.UpdateDownloader(dl); err != nil {
+	if _, err := database.SaveDownloader(dl, []schedule.Window{{Name: "Night window", Days: schedule.EveryDay, Start: 0, End: 1, DownloadKBps: 777}}); err != nil {
 		t.Fatal(err)
 	}
-	s.resolve(context.Background())
-	if controller.count() != 2 || controller.last(t).Normal.DownloadKBps != 3000 {
-		t.Fatalf("%d applies, want the window's rates sent to the new address", controller.count())
+	// The clock on the wall runs from 200 ms before midnight, and skips to
+	// 200 ms before the window's end once it has been seen to start.
+	var mu sync.Mutex
+	base, from := time.Date(2026, 12, 24, 23, 59, 59, 800_000_000, time.Local), time.Now()
+	s.now = func() time.Time {
+		mu.Lock()
+		defer mu.Unlock()
+		return base.Add(time.Since(from))
 	}
-	wantEvent(t, database, "its connection settings changed")
-}
-
-// Limits changed outside are only set back to what is still wanted: a
-// resolve that ran since the reading has the last word.
-func TestSettingBackGivesWayToANewerResolve(t *testing.T) {
-	s, database, _ := newTestScheduler(t)
-	controller := withController(s)
-	msID, dlID := addServerAndDownloader(t, database)
-	mapped(t, database, msID, dlID)
-	addWindow(t, database, dlID, allDay(3000, 700, true))
 	s.resolve(context.Background())
-	s.mu.Lock()
-	seen := s.applied[dlID]
-	s.mu.Unlock()
-
-	// Playback starts between the reading and the write.
-	s.HandleSessionEvent(msID, clients.Session{Key: "a"}, true)
-	s.resolve(context.Background())
-	before := controller.count()
-	dl, _ := database.GetDownloader(dlID)
-	s.putBack(context.Background(), dl, seen)
-	if controller.count() != before {
-		t.Errorf("the window's rates were put back over a throttle: %+v", controller.last(t))
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { s.RunClock(ctx); close(done) }()
+	waitFor := func(what string, want int64) {
+		t.Helper()
+		for start := time.Now(); client.inForce().DownloadKBps != want; time.Sleep(5 * time.Millisecond) {
+			if time.Since(start) > 5*time.Second {
+				t.Fatalf("%s: at %v", what, client.inForce())
+			}
+		}
 	}
-
-	// And it waits for a resolve in progress.
-	s.turn <- struct{}{}
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
-	defer cancel()
-	s.mu.Lock()
-	seen = s.applied[dlID]
-	s.mu.Unlock()
-	s.putBack(ctx, dl, seen)
-	<-s.turn
-	if controller.count() != before {
-		t.Error("wrote during another resolve's turn")
-	}
+	waitFor("the start", 777)
+	mu.Lock()
+	base, from = time.Date(2026, 12, 25, 0, 0, 59, 800_000_000, time.Local), time.Now()
+	mu.Unlock()
+	s.ResolveAsync() // which has it look at the clock again
+	waitFor("the end", 0)
+	cancel()
+	<-done
 }
