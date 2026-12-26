@@ -108,6 +108,9 @@ type windowState struct {
 	inWindow  bool
 	// suppressed is the server playing without throttling, as the window says.
 	suppressed string
+	// then is what follows it: "Default rates", or the window that starts
+	// as it ends.
+	then string
 	// next is the one that starts next, when waiting.
 	next    schedule.Occurrence
 	waiting bool
@@ -129,6 +132,8 @@ type DownloaderState struct {
 	Window     string
 	Until      time.Time
 	Suppressed string
+	// Then is what follows the window: "Default rates" or another window.
+	Then string
 	// Next is the window that starts next, at NextAt, while none is.
 	Next   string
 	NextAt time.Time
@@ -325,7 +330,7 @@ func (s *Scheduler) State(downloaderID int64) DownloaderState {
 		Conflict:     s.conflict[downloaderID],
 	}
 	if state.inWindow {
-		out.Window, out.Until, out.Suppressed = state.window.Name, state.window.Until, state.suppressed
+		out.Window, out.Until, out.Then, out.Suppressed = state.window.Name, state.window.Until, state.then, state.suppressed
 	}
 	if state.waiting {
 		out.Next, out.NextAt = state.next.Name, state.next.From
@@ -719,6 +724,10 @@ func (s *Scheduler) decideAndApply(ctx context.Context) {
 			r.window, r.scheduled = schedule.Active(windows[dl.ID], now)
 			if !r.scheduled {
 				r.next, r.waiting = schedule.Next(windows[dl.ID], now)
+			} else if after, ok := schedule.Active(windows[dl.ID], r.window.Until); ok {
+				r.then = after.Name
+			} else {
+				r.then = "Default rates"
 			}
 		}
 		r.settle(s.conflict[dl.ID])
