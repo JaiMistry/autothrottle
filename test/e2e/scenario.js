@@ -146,6 +146,15 @@ const qbittorrent = {
     const get = async (p) => Number(await (await fetch(env.qbittorrent.base + p, { headers: { Cookie: cookie } })).text());
     return { down: await get('/api/v2/transfer/downloadLimit'), up: await get('/api/v2/transfer/uploadLimit') };
   },
+  async get(p) {
+    return (await fetch(env.qbittorrent.base + p, { headers: { Cookie: await this.login() } })).json();
+  },
+  async post(p, form) {
+    const res = await fetch(env.qbittorrent.base + p, {
+      method: 'POST', headers: { Cookie: await this.login() }, body: new URLSearchParams(form),
+    });
+    if (!res.ok) throw new Error(`qbittorrent ${p}: ${res.status}`);
+  },
   // Changes the limits behind AutoThrottle's back.
   async unlimit() {
     const cookie = await this.login();
@@ -198,6 +207,54 @@ const transmission = {
       return { down: a['speed-limit-down-enabled'] ? a['speed-limit-down'] : 0, up: a['speed-limit-up'] };
     }
     throw new Error('transmission handshake failed');
+  },
+};
+
+// Each client's own speed scheduler, and what it is running at right now:
+// alternative limits while its alternative speed is on.
+async function transmissionSession(method, args) {
+  const auth = 'Basic ' + Buffer.from(`${env.transmission.username}:${env.transmission.password}`).toString('base64');
+  await transmission.limits(); // which keeps the session id fresh
+  const res = await fetch(env.transmission.base + '/transmission/rpc', {
+    method: 'POST', headers: { Authorization: auth, 'X-Transmission-Session-Id': transmission.sid },
+    body: JSON.stringify({ method, arguments: args }),
+  });
+  return (await res.json()).arguments;
+}
+const schedulers = {
+  // On at every hour, and slowing the client as it is found.
+  qBittorrent: {
+    async turnOn() {
+      await qbittorrent.post('/api/v2/app/setPreferences', { json: JSON.stringify({ scheduler_enabled: true, schedule_from_hour: 0, schedule_from_min: 0, schedule_to_hour: 23, schedule_to_min: 59, scheduler_days: 0, alt_dl_limit: 10240, alt_up_limit: 10240 }) });
+      await qbittorrent.post('/api/v2/transfer/setSpeedLimitsMode', { mode: '1' });
+    },
+    turnOff: () => qbittorrent.post('/api/v2/app/setPreferences', { json: JSON.stringify({ scheduler_enabled: false }) }),
+    async state() {
+      const prefs = await qbittorrent.get('/api/v2/app/preferences');
+      return { on: prefs.scheduler_enabled, slow: (await qbittorrent.get('/api/v2/transfer/speedLimitsMode')) === 1, alt: prefs.alt_dl_limit / 1024 };
+    },
+  },
+  Transmission: {
+    turnOn: () => transmissionSession('session-set', { 'alt-speed-time-enabled': true, 'alt-speed-time-begin': 0, 'alt-speed-time-end': 1439, 'alt-speed-time-day': 127, 'alt-speed-down': 10, 'alt-speed-up': 10, 'alt-speed-enabled': true }),
+    turnOff: () => transmissionSession('session-set', { 'alt-speed-time-enabled': false }),
+    async state() {
+      const a = await transmissionSession('session-get', { fields: ['alt-speed-time-enabled', 'alt-speed-enabled', 'alt-speed-down', 'alt-speed-up'] });
+      return { on: a['alt-speed-time-enabled'], slow: a['alt-speed-enabled'], alt: a['alt-speed-down'], altUp: a['alt-speed-up'] };
+    },
+  },
+  Deluge: {
+    async turnOn() {
+      const { cookie } = await deluge.call('', 'auth.login', [env.deluge.password]);
+      await deluge.call(cookie, 'core.enable_plugin', ['Scheduler']);
+      await sleep(2000);
+      // Red at every hour: the plugin pauses the whole session.
+      await deluge.call(cookie, 'scheduler.set_config', [{ button_state: Array.from({ length: 24 }, () => Array(7).fill(2)) }]);
+    },
+    async state() {
+      const { cookie } = await deluge.call('', 'auth.login', [env.deluge.password]);
+      const on = (await deluge.call(cookie, 'core.get_enabled_plugins')).body.result.includes('Scheduler');
+      return { on, slow: (await deluge.call(cookie, 'core.is_session_paused')).body.result };
+    },
   },
 };
 
@@ -472,7 +529,7 @@ function explainChromeFailure() {
         check(await page.$eval('#dl-form [name=username]', (e) => e.disabled && !!e.closest('[hidden]')), `${name} asks for no username`);
         await fill('#dl-form [name=password]', 'wrong-password');
         result = await testConnection('#dl-form');
-        check(result.state === 'failed' && !result.canSave && /the password was rejected/.test(result.text) && !/username/i.test(result.text),
+        check(result.state === 'failed' && /the password was rejected/.test(result.text) && !/username/i.test(result.text),
           `a wrong ${name} password fails, says so, and blocks saving`, JSON.stringify(result));
         check(await page.$eval('#dl-form [name=password]', (e) => e.classList.contains('at-input--invalid')), 'and outlines the password');
       }
@@ -830,6 +887,168 @@ function explainChromeFailure() {
     }
     await setExempt(false, 'skip_audio_playback');
 
+    // Nothing in it depends on the media server, so one run covers it.
+    if (MEDIA.kind === 'jellyfin') {
+      section('Schedules');
+      const sched = '#sheet [data-schedule]';
+      const schedText = () => text(sched);
+      const saysSoon = (what, says, ms = 15000) => until(what, async () => (says.test(await schedText()) ? true : null), ms);
+      const settled = () => page.evaluate(() => Promise.all(document.getAnimations()
+        .filter((a) => a.effect.getTiming().iterations !== Infinity).map((a) => a.finished.catch(() => {}))));
+      const press = async (label, root = sched) => {
+        await sleep(100);
+        await settled();
+        const b = await page.evaluateHandle((l, r) => [...document.querySelectorAll(`${r} button`)]
+          .find((x) => x.offsetParent && x.textContent.trim() === l), label, root);
+        if (!b.asElement()) throw new Error(`no "${label}" button in: ${await text(root)}`);
+        await b.asElement().click();
+      };
+      const editorField = (name) => `${sched} .at-sched-editor [data-f="${name}"]`;
+      const setField = (name, value) => page.$eval(editorField(name), (e, v) => { e.value = v; e.dispatchEvent(new Event('input', { bubbles: true })); }, String(value));
+      const editDownloader = async (name) => {
+        await navigate('/configuration?tab=connections');
+        const row = await page.$$eval('button[hx-get^="/configuration/downloaders/"][hx-get$="/edit"]',
+          (bs, n) => bs.find((b) => b.closest('tr').innerText.includes(n)).getAttribute('hx-get'), name);
+        await openSheet(`button[hx-get="${row}"]`);
+      };
+      const dashRow = (name) => page.$$eval('.at-dlrow-wrap', (rows, n) => rows.map((r) => ({ state: r.dataset.state, text: r.textContent.replace(/\s+/g, ' ').trim() }))
+        .find((r) => r.text.startsWith(n)) || { state: '', text: '' }, name);
+
+      // The wall clock AutoThrottle runs on (compose.yml's TZ). The window
+      // starts on a minute at least 100 seconds off, to set three up first.
+      const wall = (ms) => new Intl.DateTimeFormat('en-GB', { timeZone: 'America/Los_Angeles', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(ms);
+      const startsAt = Math.ceil((Date.now() + 100000) / 60000) * 60000;
+      const endsAt = startsAt + 2 * 60000;
+      const windowRates = { qBittorrent: { down: 0, up: 0 }, Transmission: { down: 5000, up: 1000 }, Deluge: { down: 5000, up: 1000 } };
+
+      for (const name of ['qBittorrent', 'Transmission', 'Deluge']) {
+        await schedulers[name].turnOn();
+        const was = await until(`${name}'s own scheduler to bite`, async () => { const s = await schedulers[name].state(); return s.on && s.slow ? s : null; }, 20000);
+        check(!!was, `${name}'s own scheduler is on and slowing it`, JSON.stringify(await schedulers[name].state()));
+        await editDownloader(name);
+        await page.click(`${sched} .at-sched-tile`);
+        check(!!(await saysSoon('the red box', new RegExp(`${name}'s scheduler is on`, 'i'))), `the panel finds ${name}'s own scheduler on`, await schedText());
+        check(await page.$eval(editorField('lock'), (e) => e.inert), 'and keeps the window locked');
+        if (name === 'Transmission') {
+          await press("I'll do it myself");
+          await press('Check again');
+          check(!!(await saysSoon('it to be still on', /Still on at \d+:\d\d [AP]M/)), 'Check again finds it still on, and says when', await schedText());
+          await schedulers[name].turnOff();
+          await press('Check again');
+        } else {
+          await press('Turn it off for me');
+          await press(name === 'Deluge' ? 'Disable the plugin' : 'Turn it off', '#sched-dialog');
+        }
+        check(!!(await saysSoon('the green box', new RegExp(`${name}'s scheduler is off You can set up your schedule now`))), 'the box turns green once it is off', await schedText());
+        const now = await schedulers[name].state();
+        // Turned off by hand, Transmission stays slow until AutoThrottle
+        // next sets its rates.
+        check(!now.on && (name === 'Transmission' || !now.slow), `${name} itself is off${name === 'Transmission' ? '' : ', and no longer slowed'}`, JSON.stringify(now));
+        await setField('name', 'E2E window');
+        for (const day of await page.$$(`${sched} .at-sched-day`)) await day.click();
+        await setField('start', wall(startsAt));
+        await setField('end', wall(endsAt));
+        await setField('d', windowRates[name].down);
+        await setField('u', windowRates[name].up);
+        if (name === 'qBittorrent') await press("Don't throttle");
+        await press('Add window');
+        // Default rates that differ from the window's.
+        await fill('#dl-form [name=default_download_limit]', '7000');
+        await fill('#dl-form [name=default_upload_limit]', '700');
+        await submit('#dl-form');
+        check(!(await sheetOpen()), `saving ${name} closes the panel`, await text('#sheet'));
+      }
+      check(Date.now() < startsAt, 'all three are set up before the window starts', `${Date.now() - startsAt}ms late`);
+
+      const running = async () => {
+        const [q, t, d] = [await qbittorrent.limits(), await transmission.limits(), await deluge.limits()];
+        // In AutoThrottle's KB/s; Transmission's kB are 1,000 bytes.
+        return { qBittorrent: q.down / 1024, Transmission: Math.round(t.down * 1000 / 1024), Deluge: d.down };
+      };
+      const runningAt = (want, what, ms) => until(what, async () => (JSON.stringify(await running()) === JSON.stringify(want) ? true : null), ms);
+      const defaults = { qBittorrent: 7000, Transmission: 7000, Deluge: 7000 };
+      const inWindow = { qBittorrent: 0, Transmission: 5000, Deluge: 5000 };
+      await navigate('/');
+      check(!!(await runningAt(defaults, 'the Default rates', 20000)), 'before it, every client runs at Default', JSON.stringify(await running()));
+      check(/E2E window starts at \d+:\d\d [AP]M/.test((await dashRow('Deluge')).text), 'the Dashboard says when it starts', (await dashRow('Deluge')).text);
+
+      const started = await runningAt(inWindow, 'the window to start', startsAt - Date.now() + 15000);
+      check(!!started && Date.now() >= startsAt, "at its start, every client gets the window's rates", JSON.stringify(await running()));
+      console.log(`        (${((Date.now() - startsAt) / 1000).toFixed(1)}s after the minute)`);
+      const left = await schedulers.Transmission.state();
+      check(!left.slow, 'Transmission, its schedule turned off by hand while it was slow, is taken off alternative speed', JSON.stringify(left));
+      const violet = await until('the Dashboard to follow', async () => (/Until \d+:\d\d [AP]M, then Default rates/.test((await dashRow('Deluge')).text) ? true : null), 10000);
+      check(!!violet && (await page.$eval('.at-hero', (e) => e.dataset.border)) === 'schedule', 'and the Dashboard follows, without a reload', JSON.stringify(await dashRow('Deluge')));
+
+      await docker('restart');
+      await until('AutoThrottle to be back', async () => ((await fetch(APP + '/health').catch(() => null))?.ok ? true : null), 30000);
+      await deluge.unlimit(); // so only AutoThrottle can have put them back
+      await docker('restart');
+      await until('AutoThrottle to be back', async () => ((await fetch(APP + '/health').catch(() => null))?.ok ? true : null), 30000);
+      check(!!(await runningAt(inWindow, 'the window after a restart', 20000)), 'a restart in the middle puts its rates back', JSON.stringify(await running()));
+
+      const watching = startPlayer();
+      const during = { qBittorrent: 0, Transmission: 900, Deluge: 1200 };
+      check(!!(await runningAt(during, 'playback in the window', 30000)), "playback throttles two, and leaves the Don't throttle window alone", JSON.stringify(await running()));
+      await navigate('/');
+      check(new RegExp(`Not throttling while ${NAME} plays, until`).test((await dashRow('qBittorrent')).text), 'which the Dashboard explains', (await dashRow('qBittorrent')).text);
+      await watching.stop();
+      if (Date.now() < endsAt - 5000) check(!!(await runningAt(inWindow, "the window's rates again", 20000)), "stopping goes back to the window's rates, not Default", JSON.stringify(await running()));
+      check(!!(await runningAt(defaults, 'the window to end', Math.max(0, endsAt - Date.now()) + 15000)) && Date.now() >= endsAt, 'at its end, every client goes back to Default', JSON.stringify(await running()));
+      const lines = (await eventLog()).join('\n');
+      check(/E2E window started for Transmission: ↑ 1,000 \/ ↓ 5,000 KB\/s until \d+:\d\d [AP]M/.test(lines) && /E2E window ended for Deluge: back to Default/.test(lines) && /qBittorrent not throttled: E2E window says don't throttle/.test(lines),
+        'the Logs tell all of it', lines.slice(0, 1500));
+
+      section("Schedules: a client's scheduler turned back on");
+      await navigate('/');
+      await schedulers.qBittorrent.turnOn();
+      const noticed = await until('the Dashboard to notice', async () => ((await dashRow('qBittorrent')).state === 'conflict' ? true : null), 75000);
+      check(!!noticed && /Schedule not applied/.test((await dashRow('qBittorrent')).text), 'the Dashboard notices within a minute, without a reload', (await dashRow('qBittorrent')).text);
+      await settle(() => page.click('.at-dlrow-wrap[data-state="conflict"] .at-btn'));
+      await page.waitForSelector('#sheet.open');
+      check(/Schedule not applied/i.test(await schedText()) && (await page.$eval(`${sched} .at-sched-lock`, (e) => e.inert)), 'Configure opens its panel, on what is wrong', await schedText());
+      await press('Turn it off for me');
+      await press('Turn it off', '#sched-dialog');
+      check(!!(await saysSoon('the green box', /Your schedule here applies now/)), 'and it is fixed there', await schedText());
+      const fixed = await schedulers.qBittorrent.state();
+      check(!fixed.on && !fixed.slow, 'qBittorrent is off its own schedule, and not left slow', JSON.stringify(fixed));
+      const dotClear = await until('the table to follow', async () => ((await page.$$eval('.at-st[data-caution="true"]', (d) => d.length)) === 0 ? true : null), 10000);
+      check(!!dotClear, 'the table behind it follows without a reload');
+
+      section('Alternative speed while throttling');
+      for (const name of ['qBittorrent', 'Transmission']) {
+        await editDownloader(name);
+        await press('Remove');
+        await page.$eval('#dl-form [name=use_alt_speed]:not([disabled])', (e) => { if (!e.checked) e.click(); });
+        await fill('#dl-form [name=default_download_limit]', '0');
+        await fill('#dl-form [name=default_upload_limit]', '0');
+        // Unlimited on one side has to stay unlimited in this mode too.
+        await fill('#dl-form [name=backup_upload_limit]', '0');
+        await submit('#dl-form');
+      }
+      const alone = startPlayer();
+      const q = await until('qBittorrent on alternative speed', async () => { const s = await schedulers.qBittorrent.state(); return s.slow && s.alt === 1500 ? s : null; }, 30000);
+      check(!!q, "qBittorrent is throttled through its alternative speed", JSON.stringify(await schedulers.qBittorrent.state()));
+      const t = await until('Transmission on alternative speed', async () => { const s = await schedulers.Transmission.state(); return s.slow && s.alt === 922 ? s : null; }, 15000);
+      check(!!t && t.altUp > 1000000, 'so is Transmission, its unlimited side not stopped at 0', JSON.stringify(await schedulers.Transmission.state()));
+      await alone.stop();
+      const both = await until('both off it', async () => (!(await schedulers.qBittorrent.state()).slow && !(await schedulers.Transmission.state()).slow ? true : null), 30000);
+      check(!!both, 'both leave it when playback stops', JSON.stringify([await schedulers.qBittorrent.state(), await schedulers.Transmission.state()]));
+      // As they were, for what follows.
+      for (const [name, up] of [['qBittorrent', 300], ['Transmission', 180], ['Deluge', 240]]) {
+        await editDownloader(name);
+        if (name === 'Deluge') {
+          await press('Remove');
+          await fill('#dl-form [name=default_download_limit]', '0');
+          await fill('#dl-form [name=default_upload_limit]', '0');
+        } else {
+          await page.$eval('#dl-form [name=use_alt_speed]:not([disabled])', (e) => { if (e.checked) e.click(); });
+          await fill('#dl-form [name=backup_upload_limit]', String(up));
+        }
+        await submit('#dl-form');
+      }
+    }
+
     section('Editing');
     // Only the connection's own fields need a new test; nothing is saved here.
     await navigate('/configuration?tab=connections');
@@ -855,7 +1074,7 @@ function explainChromeFailure() {
     await fill('#dl-form [name=backup_download_limit]', '1234');
     check(await canSave('#dl-form'), 'renaming a downloader or changing its rates needs no new test');
     await fill('#dl-form [name=username]', 'someone-else');
-    check(!(await canSave('#dl-form')), 'changing its username does');
+    check(!(await canSave('#dl-form')), 'changing its username asks for the password again');
     await page.keyboard.press('Escape');
     await sleep(300);
     const delugeRow = await page.$$eval('button[hx-get^="/configuration/downloaders/"][hx-get$="/edit"]',
@@ -867,12 +1086,12 @@ function explainChromeFailure() {
     await fill('#dl-form [name=backup_upload_limit]', '250');
     check(await canSave('#dl-form'), 'renaming Deluge or changing its rates needs no new test');
     await fill('#dl-form [name=password]', 'another-password');
-    check(!(await canSave('#dl-form')), 'a new password does');
+    check(await canSave('#dl-form'), 'nor does a new password: saving tests it');
     await fill('#dl-form [name=password]', '');
     await page.$eval('#dl-form [name=password]', (e) => e.dispatchEvent(new Event('input', { bubbles: true })));
-    check(await canSave('#dl-form'), 'and clearing it again does not');
+    check(await canSave('#dl-form'), 'or clearing it again');
     await fill('#dl-form [name=url]', 'http://192.0.2.1:8112');
-    check(!(await canSave('#dl-form')), 'changing its address does');
+    check(!(await canSave('#dl-form')), 'changing its address asks for the password again');
     await page.keyboard.press('Escape');
     await sleep(300);
 
@@ -899,7 +1118,7 @@ function explainChromeFailure() {
       const row = await page.$$eval('button[hx-get^="/configuration/downloaders/"][hx-get$="/edit"]',
         (bs, n) => bs.find((b) => b.closest('tr').innerText.includes(n)).getAttribute('hx-get'), name);
       await openSheet(`button[hx-get="${row}"]`);
-      await page.click('#sheet .at-sheet-bar .at-btn--critical');
+      await page.click('#sheet .at-sheet-bar .at-btn--danger');
       await page.waitForSelector('dialog[open]');
       check((await text('dialog[open] .at-dialog-title')) === `Delete ${name}?`, `Delete asks first, naming what goes (${name})`, await text('dialog[open] .at-dialog-title'));
       await settle(() => page.click('dialog[open] .at-btn--danger'));

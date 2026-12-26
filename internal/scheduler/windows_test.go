@@ -27,8 +27,15 @@ type fakeClient struct {
 	err         error
 }
 
+// SetLimits leaves alternative speed as it is, like the real ones.
 func (f *fakeClient) SetLimits(_ context.Context, _, _, _ string, down, up int64) error {
-	return f.SetAlternative(context.Background(), "", "", "", clients.Limits{DownloadKBps: down, UploadKBps: up}, nil)
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.err == nil {
+		f.limits = clients.Limits{DownloadKBps: down, UploadKBps: up}
+		f.sent++
+	}
+	return f.err
 }
 
 func (f *fakeClient) SetAlternative(_ context.Context, _, _, _ string, normal clients.Limits, alternative *clients.Limits) error {
@@ -433,6 +440,24 @@ func TestAlternativeSpeedCarriesTheThrottle(t *testing.T) {
 	w.resolve()
 	if w.client.alternative != nil {
 		t.Error("a failure in between left it on")
+	}
+}
+
+// A client left on alternative speed by a schedule of its own, turned off
+// by hand, is taken off it, or its window would never show. Without
+// windows it is the user's own and stays.
+func TestAWindowLeavesTheClientsAlternativeSpeed(t *testing.T) {
+	slow := rates(10, 10)
+	w := newWeek(t, "2026-12-24 23:00", nightWindow)
+	w.client.alternative = &slow
+	w.moveTo("2026-12-25 00:00")
+	w.wantRates(unlimited)
+
+	w = newWeek(t, "2026-12-24 23:00")
+	w.client.alternative = &slow
+	w.play(true)
+	if w.client.alternative == nil || w.client.limits != throttled {
+		t.Errorf("without windows: alternative %v, limits %v", w.client.alternative, w.client.limits)
 	}
 }
 

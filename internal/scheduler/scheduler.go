@@ -101,6 +101,8 @@ type appliedState struct {
 
 // windowState is how a downloader's time windows stand.
 type windowState struct {
+	// windowed: it has some, whether or not it is in one.
+	windowed bool
 	// window is the one whose hours it is, when scheduled, and inWindow
 	// whether its rates apply: not while the client's own scheduler is on.
 	window    schedule.Occurrence
@@ -718,7 +720,8 @@ func (s *Scheduler) decideAndApply(ctx context.Context) {
 			paused:          paused,
 			at:              now,
 		}
-		if len(windows[dl.ID]) == 0 {
+		r.windowed = len(windows[dl.ID]) > 0
+		if !r.windowed {
 			delete(s.conflict, dl.ID)
 		} else if !paused {
 			r.window, r.scheduled = schedule.Active(windows[dl.ID], now)
@@ -895,7 +898,10 @@ func (s *Scheduler) applyState(ctx context.Context, r resolution) {
 	s.mu.Unlock()
 
 	if !same {
-		if err := s.send(ctx, dl, base, limits, want.alternative, prev.alternative); err != nil {
+		// With time windows its alternative speed is left even if it wasn't
+		// AutoThrottle's doing: a schedule of its own, turned off by hand in
+		// the middle of slowing it, leaves it on.
+		if err := s.send(ctx, dl, base, limits, want.alternative, prev.alternative || want.windowed); err != nil {
 			s.recordFailure(dl, prev, &want, err.Error())
 			return
 		}
@@ -993,14 +999,14 @@ func sameConnection(a, b db.Downloader) bool {
 
 // send puts a downloader's client at limits, base being its ordinary
 // ones. alternative sends limits as its alternative speed instead and
-// switches to it; wasAlternative is that it may be on already. The error
-// is the message to show.
-func (s *Scheduler) send(ctx context.Context, dl db.Downloader, base, limits clients.Limits, alternative, wasAlternative bool) error {
+// switches to it; leave switches back from it if it is on. The error is
+// the message to show.
+func (s *Scheduler) send(ctx context.Context, dl db.Downloader, base, limits clients.Limits, alternative, leave bool) error {
 	username, password, err := credential.Decrypt(s.encryptionKey, dl.CredentialEncrypted.String)
 	if err != nil {
 		return fmt.Errorf("reading credential for %s: %v", dl.Name, err)
 	}
-	if speeder := s.speederFor(dl.Type); speeder != nil && (dl.AlternativeSpeed || wasAlternative) {
+	if speeder := s.speederFor(dl.Type); speeder != nil && (dl.AlternativeSpeed || leave) {
 		normal, second := limits, (*clients.Limits)(nil)
 		if alternative {
 			normal, second = base, &limits
