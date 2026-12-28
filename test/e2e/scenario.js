@@ -1015,6 +1015,16 @@ function explainChromeFailure() {
       const dotClear = await until('the table to follow', async () => ((await page.$$eval('.at-st[data-caution="true"]', (d) => d.length)) === 0 ? true : null), 10000);
       check(!!dotClear, 'the table behind it follows without a reload');
 
+      // The panel is still open, on a check that passed a moment ago.
+      await schedulers.qBittorrent.turnOn();
+      await press('Add a time window');
+      check(!!(await saysSoon('the red box', /qBittorrent's scheduler is on/i)) && (await page.$eval(editorField('lock'), (e) => e.inert)),
+        'turned on again behind an open panel, it stops the next window too', await schedText());
+      await press('Turn it off for me');
+      await press('Turn it off', '#sched-dialog');
+      check(!!(await until('the window to unlock', async () => ((await page.$eval(editorField('lock'), (e) => !e.inert)) ? true : null), 15000)), 'until it is off', await schedText());
+      await press('Cancel');
+
       section('Alternative speed while throttling');
       for (const name of ['qBittorrent', 'Transmission']) {
         await editDownloader(name);

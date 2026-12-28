@@ -406,7 +406,8 @@
       edit = Editor(index, index === -1
         ? { name: "", days: [], start: "00:00", end: "07:00", u: 0, d: 0, throttle: true }
         : Object.assign({}, windows[index], { days: windows[index].days.slice() }));
-      if (index === -1 && connected && check !== "off") { check = "checking"; draw(true); runCheck(); } else draw(true);
+      // Asked for every new window: it may have been turned back on since.
+      if (index === -1 && connected) { check = "checking"; draw(true); runCheck(); } else draw(true);
       if (byKeyboard) edit.focusFirst();
     }
     function closeEditor() {
