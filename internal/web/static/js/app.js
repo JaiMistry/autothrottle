@@ -28,11 +28,36 @@
   document.addEventListener("click", function (e) {
     if (!e.target.closest("[data-rail-toggle]")) return;
     var collapsed = root.getAttribute("data-rail") === "collapsed";
-    if (collapsed) root.removeAttribute("data-rail");
-    else root.setAttribute("data-rail", "collapsed");
+    glideRail(function () {
+      if (collapsed) root.removeAttribute("data-rail");
+      else root.setAttribute("data-rail", "collapsed");
+    });
     // Per tab, not per browser: a freshly opened app starts expanded.
     try { sessionStorage.setItem("at-rail", collapsed ? "0" : "1"); } catch (e2) {}
   });
+
+  // The two layouts put the icons in different places: each glides from its
+  // old one on the rail's own timing, which cancels out the rail's motion.
+  function glideRail(change) {
+    var shell = document.querySelector(".at-shell");
+    var items = [].slice.call(document.querySelectorAll(
+      ".at-rail .at-nav-item, .at-rail .at-nav-icon, .at-rail .at-brand img, .at-rail-theme, .at-rail-foot form svg"));
+    var from = items.map(function (el) { return el.getBoundingClientRect(); });
+    items.forEach(function (el) { if (el.__glide) el.__glide.cancel(); });
+    change();
+    var width = shell && shell.getAnimations && shell.getAnimations()[0];
+    if (!width) return; // reduced motion
+    var timing = { duration: width.effect.getTiming().duration, easing: getComputedStyle(shell).transitionTimingFunction };
+    function glide(el, frame) { el.__glide = el.animate([frame, {}], timing); }
+    var rowDy = 0;
+    items.map(function (el) { return el.getBoundingClientRect(); }).forEach(function (to, i) {
+      var el = items[i], dx = from[i].left - to.left, dy = from[i].top - to.top;
+      if (el.matches(".at-nav-item")) { dx = 0; rowDy = dy; }
+      else if (el.matches(".at-nav-icon")) dy -= rowDy; // carried by its row
+      glide(el, { transform: "translate(" + dx + "px," + dy + "px)" });
+    });
+    document.querySelectorAll(".at-rail .at-nav-label, .at-rail .at-rail-name, .at-rail-toggle").forEach(function (el) { glide(el, { opacity: 0 }); });
+  }
 
   /* Release the transition suppression once a frame has been painted. */
   requestAnimationFrame(function () {
@@ -1079,16 +1104,16 @@ document.addEventListener("input", function (e) {
   function label(min) { return Math.floor(min / 60) + "hr " + (min % 60) + "m"; }
 
   // Hours and minutes sit in right-aligned slots sized for the widest
-  // value the count passes through, so nothing after them moves; once
-  // it settles they ease to the final value's natural width.
+  // value the count passes through, so nothing after them jumps; they ease
+  // to it, and once it settles to the final value's natural width.
   function countTotal(el, from, to) {
     if (from === to) return;
     if (reduceMotion()) { el.innerHTML = ""; settle(build(el), to); return; }
     var parts = build(el);
-    var widest = String(Math.floor(Math.max(from, to) / 60)).length;
-    parts.h.style.minWidth = widest + "ch";
-    parts.m.style.minWidth = "2ch";
-    parts.h.style.transition = parts.m.style.transition = "none";
+    settle(parts, from);
+    void el.offsetWidth; // so the widths ease from there
+    parts.h.style.width = String(Math.floor(Math.max(from, to) / 60)).length + "ch";
+    parts.m.style.width = "2ch";
     var t0 = performance.now();
     (function frame(now) {
       var p = Math.min(1, (now - t0) / DURATION);
@@ -1096,7 +1121,6 @@ document.addEventListener("input", function (e) {
       parts.h.textContent = Math.floor(v / 60);
       parts.m.textContent = v % 60;
       if (p < 1) { requestAnimationFrame(frame); return; }
-      parts.h.style.transition = parts.m.style.transition = "";
       settle(parts, to);
     })(t0);
     el.setAttribute("aria-label", label(to));
@@ -1111,8 +1135,8 @@ document.addEventListener("input", function (e) {
     var h = Math.floor(total / 60), m = total % 60;
     parts.h.textContent = h;
     parts.m.textContent = m;
-    parts.h.style.minWidth = String(h).length + "ch";
-    parts.m.style.minWidth = String(m).length + "ch";
+    parts.h.style.width = String(h).length + "ch";
+    parts.m.style.width = String(m).length + "ch";
     parts.el.setAttribute("aria-label", label(total));
   }
 

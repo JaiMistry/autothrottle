@@ -32,6 +32,7 @@ html[data-rail="collapsed"] .at-shell { grid-template-columns: 58px 1fr; }
   /* Height from grid stretch, not 100vh: where dvh < vh, 100vh is taller
      than the shell and pushes the footer out of view. */
   height: 100%;
+  overflow-x: hidden;
   overflow-y: auto;
   transition: width var(--dur-base) var(--ease-out), padding var(--dur-base) var(--ease-out);
 }
@@ -91,6 +92,7 @@ html[data-rail="collapsed"] .at-shell .at-rail-toggle-expand { align-self: cente
 }
 .at-nav-item[aria-current="page"] .at-nav-icon { color: var(--accent); }
 .at-nav-icon { display: inline-flex; flex-shrink: 0; }
+.at-rail .at-nav-label { white-space: nowrap; }
 html[data-rail="collapsed"] .at-shell .at-nav-item { justify-content: center; padding: 9px 0; }
 html[data-rail="collapsed"] .at-shell .at-nav-label,
 html[data-rail="collapsed"] .at-shell .at-rail-name { display: none; }
@@ -1285,7 +1287,8 @@ html[data-theme-mode="dark"] .at-themetoggle-label[data-mode="dark"] { display: 
   white-space: nowrap;
   margin-right: var(--space-2);
 }
-.at-hm-slot { display: inline-block; text-align: right; transition: min-width var(--dur-base) var(--ease-out); }
+/* A digit it has no room for yet hangs over its left edge. */
+.at-hm-slot { display: inline-flex; justify-content: flex-end; transition: width var(--dur-base) var(--ease-out); }
 .at-hm {
   display: grid;
   /* As wide as the longest day label: a phone's monospace font is wider
