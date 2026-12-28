@@ -298,6 +298,12 @@
           el("span", { class: "at-sched-cleared-note" }, [windows.length ? "Your schedule here applies now." : "You can set up your schedule now."])])]);
     }
 
+    function boxFor(key) {
+      if (!key) return null;
+      if (key === "test") return box("warning", "Test the connection", { hint: NEEDS_TEST });
+      return key === "cleared" ? clearedBox() : checkBox();
+    }
+
     /* Confirm, then working, then it closes itself: the green box says it
        worked. A failure keeps it open with the steps. Outside the form, so
        nothing in it can submit it. */
@@ -476,7 +482,7 @@
         var key = above || !isNew ? (cleared ? "cleared" : "") : !connected ? "test" : check !== "off" && check !== "idle" ? check + detail : cleared ? "cleared" : "";
         if (key === gateKey) return;
         gateKey = key;
-        gate.set(!key ? null : key === "test" ? box("warning", "Test the connection", { hint: NEEDS_TEST }) : key === "cleared" ? clearedBox() : checkBox(), atOnce);
+        gate.set(boxFor(key), atOnce);
       }
       update(true);
       return {
@@ -500,7 +506,7 @@
         : cleared && !edit ? "cleared" : "";
       if (key !== topKey) {
         topKey = key;
-        top.set(!key ? null : key === "cleared" ? clearedBox() : key === "test" ? box("warning", "Test the connection", { hint: NEEDS_TEST }) : checkBox(), atOnce);
+        top.set(boxFor(key), atOnce);
       }
       list.inert = conflict || waiting;
       if (edit) edit.update();
@@ -534,7 +540,7 @@
         return;
       }
       if (!conflict && !retyped() && windows.length && !(edit && edit.index === -1)) check = "off";
-      if (!conflict && check === "idle" && (retyped() || edit)) { check = "checking"; draw(); runCheck(); return; }
+      if (!conflict && check === "idle" && (retyped() || edit)) { runCheck(); return; }
       draw();
     }
     section.__onForm = recheckConnection;

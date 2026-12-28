@@ -71,12 +71,6 @@ func AlternativeSpeederFor(downloaderType string) AlternativeSpeeder {
 	return a
 }
 
-// HasAlternativeSpeed reports whether a download client type has a second
-// set of limits it can switch to.
-func HasAlternativeSpeed(downloaderType string) bool {
-	return AlternativeSpeederFor(downloaderType) != nil
-}
-
 // SchedulerCopy is what the page says about a client's own scheduler, in
 // the client's words.
 type SchedulerCopy struct {

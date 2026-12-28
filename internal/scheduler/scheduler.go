@@ -1054,9 +1054,7 @@ func (s *Scheduler) restoreRemoved(ctx context.Context, r removal) {
 		event.Level = "warn"
 		event.Message = fmt.Sprintf("couldn't restore the default rate for %s after %s: %v", dl.Name, why, err)
 	}
-	if err := s.db.InsertEvent(event); err != nil {
-		slog.Error("scheduler: recording event", "error", err)
-	}
+	s.event(event)
 }
 
 // recordFailure marks a downloader failing, so the next resolve retries

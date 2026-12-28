@@ -526,6 +526,15 @@ func (s *Server) storedMediaServerCredential(r *http.Request, rawURL string) (st
 	return token, true
 }
 
+// downloaderLogin is the login in a downloader's form, without a username
+// for a type that has none.
+func downloaderLogin(r *http.Request, dlType string) (username, password string) {
+	if clients.DownloaderUsesUsername(dlType) {
+		username = strings.TrimSpace(r.FormValue("username"))
+	}
+	return username, r.FormValue("password")
+}
+
 // storedDownloaderCredential is the same for a downloader: its saved
 // password, when the form keeps the saved username and address.
 func (s *Server) storedDownloaderCredential(r *http.Request, rawURL, username string) (string, bool) {
@@ -650,12 +659,8 @@ func (s *Server) saveDownloader(w http.ResponseWriter, r *http.Request) {
 	name := strings.TrimSpace(r.FormValue("name"))
 	dlType := r.FormValue("type")
 	rawURL := strings.TrimSpace(r.FormValue("url"))
-	username := strings.TrimSpace(r.FormValue("username"))
-	password := r.FormValue("password")
+	username, password := downloaderLogin(r, dlType)
 	enabled := r.FormValue("enabled") == "on"
-	if !clients.DownloaderUsesUsername(dlType) {
-		username = ""
-	}
 
 	if name == "" || rawURL == "" || !clients.SupportedDownloaderType(dlType) {
 		s.renderConfigError(w, r, "Name, URL, and a supported type are required.")
@@ -749,7 +754,7 @@ func (s *Server) saveDownloader(w http.ResponseWriter, r *http.Request) {
 		DefaultUploadLimit:   rates[1],
 		BackupDownloadLimit:  rates[2],
 		BackupUploadLimit:    rates[3],
-		AlternativeSpeed:     r.FormValue("use_alt_speed") == "on" && clients.HasAlternativeSpeed(dlType),
+		AlternativeSpeed:     r.FormValue("use_alt_speed") == "on" && clients.AlternativeSpeederFor(dlType) != nil,
 		Enabled:              enabled,
 	}
 
@@ -837,11 +842,7 @@ func (s *Server) testDownloaderForm(w http.ResponseWriter, r *http.Request) {
 		s.writeTestResult(w, testResult{Message: "choose a supported downloader type first"})
 		return
 	}
-	username := strings.TrimSpace(r.FormValue("username"))
-	if !clients.DownloaderUsesUsername(dlType) {
-		username = ""
-	}
-	password := r.FormValue("password")
+	username, password := downloaderLogin(r, dlType)
 	// Editing: a blank password means the saved one, for the saved
 	// username and address only.
 	if password == "" {

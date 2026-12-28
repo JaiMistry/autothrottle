@@ -120,10 +120,7 @@ func (s *Server) formDownloader(r *http.Request) (db.Downloader, error) {
 		return dl, errors.New("a URL and a supported type are required")
 	}
 	dl.ID, _ = strconv.ParseInt(r.FormValue("id"), 10, 64)
-	username, password := strings.TrimSpace(r.FormValue("username")), r.FormValue("password")
-	if !clients.DownloaderUsesUsername(dl.Type) {
-		username = ""
-	}
+	username, password := downloaderLogin(r, dl.Type)
 	if password == "" {
 		if _, ok := s.storedDownloaderCredential(r, dl.URL, username); ok {
 			stored, err := s.db.GetDownloader(dl.ID)

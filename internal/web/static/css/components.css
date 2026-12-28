@@ -1495,15 +1495,6 @@ html[data-theme-mode="dark"] .at-themetoggle-label[data-mode="dark"] { display: 
 /* ── Schedule ────────────────────────────────────────────────────── */
 
 .at-sched { border: 0; margin: 0; padding: 0; display: grid; gap: var(--space-6); min-width: 0; }
-.at-sched-legend {
-  padding: 0;
-  margin-bottom: var(--space-2);
-  font-size: var(--text-label);
-  text-transform: uppercase;
-  letter-spacing: var(--tracking-label);
-  font-weight: var(--weight-semibold);
-  color: var(--accent);
-}
 .at-ease, .at-sched-lockwrap { min-width: 0; }
 /* Locked: dimmed, and out of reach by pointer, keyboard and screen reader. */
 .at-sched-lock { display: grid; gap: var(--space-6); min-width: 0; transition: opacity var(--dur-base) var(--ease-standard); }

@@ -427,7 +427,7 @@
 {{/* schedule.js builds this from the JSON, and keeps the hidden field, which
      is what Save stores. Empty, as without the script, keeps what is saved. */}}
 {{define "schedulesection"}}<fieldset class="at-sched" data-schedule>
-        <legend class="at-sched-legend">Schedule</legend>
+        <legend class="at-ratepair-legend at-ratepair-legend--default">Schedule</legend>
         <input type="hidden" name="windows" value="">
         <script type="application/json">{{.}}</script>
         <template data-rates>

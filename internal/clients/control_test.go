@@ -247,8 +247,8 @@ func TestEveryClientHasASchedulerSwitch(t *testing.T) {
 		if SchedulerSwitchFor(dlType) == nil || c.Label == "" || c.Feature == "" || c.Short == "" || len(c.Steps) == 0 || c.Confirm == "" || c.ConfirmLabel == "" || c.Log == "" {
 			t.Errorf("%s: %+v", dlType, c)
 		}
-		if HasAlternativeSpeed(dlType) != (dlType != "deluge") {
-			t.Errorf("%s: alternative speed %v", dlType, HasAlternativeSpeed(dlType))
+		if has := AlternativeSpeederFor(dlType) != nil; has != (dlType != "deluge") {
+			t.Errorf("%s: alternative speed %v", dlType, has)
 		}
 	}
 	if SchedulerSwitchFor("rtorrent") != nil || AlternativeSpeederFor("rtorrent") != nil {
