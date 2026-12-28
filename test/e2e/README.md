@@ -63,6 +63,14 @@ With `KEEP=1`, the stack is on these ports:
 - On Jellyfin and Emby, a viewer outside the server's own local networks still throttling with that option on
 - Audio-only playback, a track and on Jellyfin and Emby an audiobook, throttling while it counts, releasing when it stops, and being ignored once that option is on
 
+**Schedules** (with Jellyfin only, since nothing here depends on the media server)
+- Finding each download client's own scheduler on, keeping new windows locked until it's off, and turning it off from the panel or by hand
+- A window's rates reaching all three clients as it starts, lasting through a restart, and going back to Default as it ends
+- A "Don't throttle" window leaving rates alone during playback, with the Dashboard saying why
+- A client's scheduler turned back on: noticed within a minute, shown on the Dashboard, and fixed from the panel
+- Adding, editing and removing windows, with overlaps refused
+- Alternative speed on qBittorrent and Transmission while throttled, and off after
+
 **Between episodes**
 - An episode stopped partway releasing at once
 - One stopped near its end holding the throttle, with the Dashboard saying it's waiting on the next episode
