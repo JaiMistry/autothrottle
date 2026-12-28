@@ -30,7 +30,7 @@ func TestAConnectionChangeReappliesTheRates(t *testing.T) {
 	for _, c := range cases {
 		dl, _ := database.GetDownloader(dlID)
 		c.change(&dl)
-		if err := database.UpdateDownloader(dl); err != nil {
+		if _, err := database.SaveDownloader(dl, nil); err != nil {
 			t.Fatal(err)
 		}
 		before := len(limiter.snapshot())
@@ -49,7 +49,7 @@ func TestAConnectionChangeReappliesTheRates(t *testing.T) {
 
 	dl, _ := database.GetDownloader(dlID)
 	dl.Name = "qBittorrent"
-	if err := database.UpdateDownloader(dl); err != nil {
+	if _, err := database.SaveDownloader(dl, nil); err != nil {
 		t.Fatal(err)
 	}
 	before := len(limiter.snapshot())

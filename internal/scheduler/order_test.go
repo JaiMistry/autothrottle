@@ -154,10 +154,10 @@ func (l *slowLimiter) SetLimits(ctx context.Context, baseURL, user, pass string,
 func TestThrottlePeriodStartsBeforeASlowClientAnswers(t *testing.T) {
 	s, database, _ := newTestScheduler(t)
 	msID, dlID := addServerAndDownloader(t, database)
-	slowID, err := database.CreateDownloader(db.Downloader{
+	slowID, err := database.SaveDownloader(db.Downloader{
 		Name: "transmission", Type: "transmission", URL: "http://transmission.invalid",
 		BackupDownloadLimit: 500, BackupUploadLimit: 100, Enabled: true,
-	})
+	}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

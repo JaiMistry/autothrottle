@@ -236,7 +236,7 @@ func TestADatabaseFromANewerVersionOpens(t *testing.T) {
 	if v := versionOf(t, d); v != 99 {
 		t.Errorf("version = %d, want 99 kept", v)
 	}
-	if _, err := d.CreateDownloader(Downloader{Name: "q", Type: "qbittorrent", URL: "http://q", Enabled: true}); err != nil {
+	if _, err := d.SaveDownloader(Downloader{Name: "q", Type: "qbittorrent", URL: "http://q", Enabled: true}, nil); err != nil {
 		t.Error(err)
 	}
 }

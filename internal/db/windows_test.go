@@ -34,7 +34,7 @@ func TestSaveDownloaderStoresItsWindowsWithIt(t *testing.T) {
 	}
 
 	// Saving replaces the lot; another downloader's are its own.
-	dl.Name = "Renamed"
+	dl.Name, dl.AlternativeSpeed = "Renamed", false
 	if _, err := d.SaveDownloader(dl, []schedule.Window{nightWindow}); err != nil {
 		t.Fatal(err)
 	}
@@ -51,8 +51,8 @@ func TestSaveDownloaderStoresItsWindowsWithIt(t *testing.T) {
 		t.Fatal("stored a window with no days")
 	}
 	dl, _ = d.GetDownloader(id)
-	if got, _ := d.DownloaderWindows(id); dl.Name != "Renamed" || len(got) != 1 {
-		t.Errorf("half saved: %q with %+v", dl.Name, got)
+	if got, _ := d.DownloaderWindows(id); dl.Name != "Renamed" || dl.AlternativeSpeed || len(got) != 1 {
+		t.Errorf("half saved: %+v with %+v", dl, got)
 	}
 
 	if err := d.DeleteDownloader(id); err != nil {

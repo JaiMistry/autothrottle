@@ -17,7 +17,7 @@ func newTestDB(t *testing.T) *DB {
 
 func addTestDownloader(t *testing.T, d *DB, name string) int64 {
 	t.Helper()
-	id, err := d.CreateDownloader(Downloader{Name: name, Type: "qbittorrent", URL: "http://qb.invalid:8080", Enabled: true})
+	id, err := d.SaveDownloader(Downloader{Name: name, Type: "qbittorrent", URL: "http://qb.invalid:8080", Enabled: true}, nil)
 	if err != nil {
 		t.Fatalf("creating downloader: %v", err)
 	}

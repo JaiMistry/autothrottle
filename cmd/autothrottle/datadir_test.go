@@ -56,7 +56,7 @@ func TestAnAccountOrConnectionIsWorthKeeping(t *testing.T) {
 	}
 
 	dir, database = newDataDir(t)
-	if _, err := database.CreateDownloader(db.Downloader{Name: "qBittorrent", Type: "qbittorrent", URL: "http://qb:8080", Enabled: true}); err != nil {
+	if _, err := database.SaveDownloader(db.Downloader{Name: "qBittorrent", Type: "qbittorrent", URL: "http://qb:8080", Enabled: true}, nil); err != nil {
 		t.Fatal(err)
 	}
 	if !holdsSettings(dir) {

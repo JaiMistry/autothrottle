@@ -428,7 +428,7 @@ func TestThrottledRatesWarnWhenBothUnlimited(t *testing.T) {
 	shown := `<span class="at-ratepair-note" data-tone="warn" data-ratewarn>`
 	hidden := `<span class="at-ratepair-note" data-tone="warn" data-ratewarn hidden>`
 
-	open, err := app.db.CreateDownloader(db.Downloader{Name: "Open", Type: "qbittorrent", URL: "http://open.lan", Enabled: true})
+	open, err := app.db.SaveDownloader(db.Downloader{Name: "Open", Type: "qbittorrent", URL: "http://open.lan", Enabled: true}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -460,7 +460,7 @@ func TestTransmissionUnitsHint(t *testing.T) {
 	app := newApp(t)
 	hint := "Transmission counts a kB as 1,000 bytes, not 1,024"
 	for typ, hidden := range map[string]bool{"transmission": false, "qbittorrent": true, "deluge": true} {
-		id, err := app.db.CreateDownloader(db.Downloader{Name: typ, Type: typ, URL: "http://" + typ + ".lan", Enabled: true, BackupDownloadLimit: 900})
+		id, err := app.db.SaveDownloader(db.Downloader{Name: typ, Type: typ, URL: "http://" + typ + ".lan", Enabled: true, BackupDownloadLimit: 900}, nil)
 		if err != nil {
 			t.Fatal(err)
 		}

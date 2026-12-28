@@ -64,7 +64,7 @@ func TestOpenRebuildsTheDownloadersTableForDeluge(t *testing.T) {
 		t.Fatalf("the event lost its downloader: %v, %v", eventDownloader, err)
 	}
 
-	id, err := d.CreateDownloader(Downloader{Name: "Deluge", Type: "deluge", URL: "http://deluge:8112", Enabled: true})
+	id, err := d.SaveDownloader(Downloader{Name: "Deluge", Type: "deluge", URL: "http://deluge:8112", Enabled: true}, nil)
 	if err != nil {
 		t.Fatalf("a Deluge downloader is refused: %v", err)
 	}
@@ -95,7 +95,7 @@ func TestOpenLeavesACurrentDownloadersTableAlone(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := d.CreateDownloader(Downloader{Name: "Deluge", Type: "deluge", URL: "http://deluge:8112", Enabled: true}); err != nil {
+	if _, err := d.SaveDownloader(Downloader{Name: "Deluge", Type: "deluge", URL: "http://deluge:8112", Enabled: true}, nil); err != nil {
 		t.Fatal(err)
 	}
 	_ = d.Close()
@@ -107,7 +107,7 @@ func TestOpenLeavesACurrentDownloadersTableAlone(t *testing.T) {
 	if dls, _ := d.ListDownloaders(); len(dls) != 1 {
 		t.Errorf("downloaders after reopening = %+v", dls)
 	}
-	if _, err := d.CreateDownloader(Downloader{Name: "Other", Type: "rtorrent", URL: "http://x", Enabled: true}); err == nil {
+	if _, err := d.SaveDownloader(Downloader{Name: "Other", Type: "rtorrent", URL: "http://x", Enabled: true}, nil); err == nil {
 		t.Error("the type constraint is gone")
 	}
 }

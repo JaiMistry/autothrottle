@@ -63,12 +63,12 @@ func addServerAndDownloader(t *testing.T, database *db.DB) (int64, int64) {
 	if err != nil {
 		t.Fatalf("creating media server: %v", err)
 	}
-	dlID, err := database.CreateDownloader(db.Downloader{
+	dlID, err := database.SaveDownloader(db.Downloader{
 		Name: "qbit", Type: "qbittorrent", URL: "http://qbit.invalid",
 		DefaultDownloadLimit: 0, DefaultUploadLimit: 0,
 		BackupDownloadLimit: 500, BackupUploadLimit: 100,
 		Enabled: true,
-	})
+	}, nil)
 	if err != nil {
 		t.Fatalf("creating downloader: %v", err)
 	}
@@ -116,7 +116,7 @@ func TestRateEditWhileThrottledIsPushed(t *testing.T) {
 		t.Fatalf("getting downloader: %v", err)
 	}
 	dl.BackupDownloadLimit = 1000
-	if err := database.UpdateDownloader(dl); err != nil {
+	if _, err := database.SaveDownloader(dl, nil); err != nil {
 		t.Fatalf("updating downloader: %v", err)
 	}
 	s.resolve(context.Background())

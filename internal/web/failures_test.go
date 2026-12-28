@@ -40,8 +40,8 @@ func TestDashboardRowStates(t *testing.T) {
 	dropped := app.mediaServer("Dropped", "jellyfin", "http://jf.lan")
 	app.watchers.running[dropped], app.watchers.dropped[dropped] = true, true
 	_, _ = app.db.CreateMediaServer(db.MediaServer{Name: "Off", Type: "emby", URL: "http://emby.lan"})
-	_, _ = app.db.CreateDownloader(db.Downloader{Name: "Off", Type: "transmission", URL: "http://tr.lan"})
-	failing, _ := app.db.CreateDownloader(db.Downloader{Name: "Gone", Type: "qbittorrent", URL: "http://127.0.0.1:1", Enabled: true})
+	_, _ = app.db.SaveDownloader(db.Downloader{Name: "Off", Type: "transmission", URL: "http://tr.lan"}, nil)
+	failing, _ := app.db.SaveDownloader(db.Downloader{Name: "Gone", Type: "qbittorrent", URL: "http://127.0.0.1:1", Enabled: true}, nil)
 	app.sched.ResolveAsync()
 	waitFor(t, "the failed apply", func() bool { return app.sched.State(failing).Failure != "" })
 
@@ -381,7 +381,7 @@ func TestDownloaderTestsWithTheSavedPassword(t *testing.T) {
 	form.Del("password")
 	expectBody(t, app.post("/configuration/downloaders/test", form), "Successfully connected.")
 
-	gone, _ := app.db.CreateDownloader(db.Downloader{Name: "Gone", Type: "qbittorrent", URL: "http://127.0.0.1:1"})
+	gone, _ := app.db.SaveDownloader(db.Downloader{Name: "Gone", Type: "qbittorrent", URL: "http://127.0.0.1:1"}, nil)
 	expectBody(t, app.post(fmt.Sprintf("/configuration/downloaders/%d/test", gone), nil), "Failed")
 }
 
@@ -445,7 +445,7 @@ func TestDashboardUnreachableServerHoldingPlayback(t *testing.T) {
 func TestAnOfflineServerReadsUnreachable(t *testing.T) {
 	app := newApp(t)
 	ms := app.mediaServer("Jelly", "jellyfin", "http://jf.lan")
-	_, _ = app.db.CreateDownloader(db.Downloader{Name: "Off", Type: "transmission", URL: "http://tr.lan"})
+	_, _ = app.db.SaveDownloader(db.Downloader{Name: "Off", Type: "transmission", URL: "http://tr.lan"}, nil)
 	app.watchers.running[ms], app.watchers.dropped[ms] = true, true
 
 	if states := rowStates(app.get("/dashboard/live").Body.String(), "at-serverrow"); len(states) != 1 || states[0] != "connecting" {

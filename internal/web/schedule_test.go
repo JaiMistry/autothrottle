@@ -311,7 +311,7 @@ func TestEveryDownloaderTypeIsOffered(t *testing.T) {
 	app := newApp(t)
 	form := app.get("/configuration/downloaders/new")
 	for _, d := range clients.Downloaders() {
-		if _, err := app.db.CreateDownloader(db.Downloader{Name: d.Label, Type: d.Type, URL: "http://127.0.0.1:1"}); err != nil {
+		if _, err := app.db.SaveDownloader(db.Downloader{Name: d.Label, Type: d.Type, URL: "http://127.0.0.1:1"}, nil); err != nil {
 			t.Errorf("%s can't be stored: %v", d.Type, err)
 		}
 		expectBody(t, form, fmt.Sprintf(`<option value="%s"`, d.Type))

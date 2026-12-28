@@ -66,7 +66,7 @@ func TestDisabledMappingsAndDownloaders(t *testing.T) {
 
 	dl, _ := database.GetDownloader(dlID)
 	dl.Enabled = false
-	if err := database.UpdateDownloader(dl); err != nil {
+	if _, err := database.SaveDownloader(dl, nil); err != nil {
 		t.Fatal(err)
 	}
 	before := len(limiter.snapshot())
@@ -83,15 +83,15 @@ func TestDisabledMappingsAndDownloaders(t *testing.T) {
 // decrypt, and a type with no rate-limit support.
 func TestApplyFailsBeforeReachingTheClient(t *testing.T) {
 	s, database, _ := newTestScheduler(t)
-	garbled, _ := database.CreateDownloader(db.Downloader{Name: "garbled", Type: "qbittorrent", URL: "http://a.invalid",
-		CredentialEncrypted: sql.NullString{String: "garbled", Valid: true}, Enabled: true})
+	garbled, _ := database.SaveDownloader(db.Downloader{Name: "garbled", Type: "qbittorrent", URL: "http://a.invalid",
+		CredentialEncrypted: sql.NullString{String: "garbled", Valid: true}, Enabled: true}, nil)
 	s.resolve(t.Context())
 	if f := s.State(garbled).Failure; !strings.Contains(f, "reading credential") {
 		t.Errorf("failure %q", f)
 	}
 
 	s.limiterFor = func(string) clients.RateLimiter { return nil }
-	unsupported, _ := database.CreateDownloader(db.Downloader{Name: "other", Type: "transmission", URL: "http://b.invalid", Enabled: true})
+	unsupported, _ := database.SaveDownloader(db.Downloader{Name: "other", Type: "transmission", URL: "http://b.invalid", Enabled: true}, nil)
 	s.resolve(t.Context())
 	if f := s.State(unsupported).Failure; !strings.Contains(f, "no rate-limit support") {
 		t.Errorf("failure %q", f)

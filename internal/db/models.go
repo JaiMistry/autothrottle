@@ -109,15 +109,8 @@ func (d *DB) DeleteMediaServer(id int64) error {
 
 // --- downloaders ---
 
-func (d *DB) CreateDownloader(dl Downloader) (int64, error) { return createDownloader(d.conn, dl) }
-
-// execer is the database or a transaction on it.
-type execer interface {
-	Exec(query string, args ...any) (sql.Result, error)
-}
-
-func createDownloader(db execer, dl Downloader) (int64, error) {
-	res, err := db.Exec(
+func createDownloader(tx *sql.Tx, dl Downloader) (int64, error) {
+	res, err := tx.Exec(
 		`INSERT INTO downloaders (name, type, url, credential_encrypted,
 		 default_download_limit, default_upload_limit, backup_download_limit, backup_upload_limit, use_alt_speed, enabled)
 		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -163,10 +156,8 @@ func (d *DB) GetDownloader(id int64) (Downloader, error) {
 	return dl, err
 }
 
-func (d *DB) UpdateDownloader(dl Downloader) error { return updateDownloader(d.conn, dl) }
-
-func updateDownloader(db execer, dl Downloader) error {
-	_, err := db.Exec(
+func updateDownloader(tx *sql.Tx, dl Downloader) error {
+	_, err := tx.Exec(
 		`UPDATE downloaders SET name = ?, type = ?, url = ?, credential_encrypted = ?,
 		 default_download_limit = ?, default_upload_limit = ?, backup_download_limit = ?, backup_upload_limit = ?,
 		 use_alt_speed = ?, enabled = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ?`,
