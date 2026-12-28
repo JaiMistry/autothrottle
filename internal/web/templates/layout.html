@@ -69,6 +69,8 @@
         </a>
       </footer>
     </div>
+    {{/* Always here, so a screen reader announces what lands in it. */}}
+    <div class="at-toasts" id="toasts" role="status"></div>
   </div>
 {{else}}
   <main class="at-login">
@@ -130,6 +132,8 @@
     </form>
   </div>
 </nav>{{end}}
+
+{{define "toast"}}<div class="at-toast"><svg class="at-toast-mark" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5" stroke-dasharray="21"/></svg><span class="at-toast-text">{{.}}</span></div>{{end}}
 
 {{define "navswap"}}data-nav hx-target=".at-main-col" hx-select=".at-main-col" hx-swap="outerHTML show:window:top"{{end}}
 

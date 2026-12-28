@@ -244,7 +244,7 @@
     <p class="at-dialog-body">{{.Body}}</p>
     <div class="at-dialog-actions">
       <button class="at-btn" type="button" onclick="document.getElementById('{{.ID}}').close()">Cancel</button>
-      <form method="post" action="{{.Action}}">
+      <form method="post" action="{{.Action}}" hx-post="{{.Action}}" hx-swap="none" hx-disabled-elt="find button">
         <input type="hidden" name="csrf_token" value="{{.CSRF}}">
         <button class="at-btn at-btn--danger" type="submit">Delete</button>
       </form>
@@ -254,6 +254,7 @@
 
 {{/* One block, so a save can swap it out of band as the drawer shuts. */}}
 {{define "connections"}}{{$csrf := .CSRFToken}}
+{{if and .OOB .Toast}}<div id="toasts" hx-swap-oob="innerHTML">{{template "toast" .Toast}}</div>{{end}}
 <div id="connections" class="at-connections"{{if .OOB}} hx-swap-oob="true"{{end}}>
   <section class="at-card">
     <header class="at-card-head"><h2 class="at-card-title">Media servers<span class="at-card-count">{{len .MediaServers}}</span></h2></header>

@@ -1616,6 +1616,37 @@ html[data-theme-mode="dark"] .at-themetoggle-label[data-mode="dark"] { display: 
   .at-sched *, .at-sched-still { animation: none; transition: none; }
 }
 
+/* ── Toast ───────────────────────────────────────────────────────────
+   A few words on what just changed. Inverted against the page, so it needs
+   no outline; app.js takes it away. */
+.at-toasts { position: fixed; left: 0; right: 0; bottom: 24px; z-index: 60; display: flex; justify-content: center; padding: 0 16px; pointer-events: none; }
+.at-toast {
+  display: flex;
+  align-items: center;
+  gap: var(--space-5);
+  max-width: 480px;
+  padding: 11px 18px 11px 14px;
+  background: var(--text);
+  color: var(--bg);
+  border-radius: 24px;
+  box-shadow: var(--shadow-modal);
+  font-size: var(--text-ui);
+  font-weight: var(--weight-medium);
+  line-height: var(--leading-ui);
+  pointer-events: auto;
+  transition: opacity 180ms var(--ease-standard), transform 180ms var(--ease-standard);
+  animation: at-toast-in 280ms var(--ease-out);
+}
+.at-toast.leaving { opacity: 0; transform: translateY(6px); pointer-events: none; }
+/* The state color would be faint on the light pill, so there it is ink. */
+.at-toast-mark { flex-shrink: 0; color: color-mix(in srgb, var(--good) var(--toast-mark), currentColor); }
+.at-toast-mark path { animation: at-draw 300ms var(--ease-out) 140ms backwards; }
+.at-toast-text { min-width: 0; overflow-wrap: anywhere; text-wrap: pretty; }
+@keyframes at-toast-in { from { opacity: 0; transform: translateY(12px) scale(.98); } }
+@media (prefers-reduced-motion: reduce) {
+  .at-toast, .at-toast-mark path { animation: none; transition: none; }
+}
+
 /* ── 404 ─────────────────────────────────────────────────────────── */
 
 .at-login:has(.at-nf) { padding: 40px; }

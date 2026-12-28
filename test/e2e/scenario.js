@@ -413,6 +413,7 @@ function explainChromeFailure() {
     await page.waitForSelector('#sheet.open');
     await sleep(300); // let it finish sliding in before clicking inside it
   }
+  const toast = () => page.$eval('#toasts', (e) => e.textContent.trim());
   const asking = () => page.$eval('#discard-dialog', (d) => d.open);
   // Esc, giving up whatever was changed.
   async function abandonSheet() {
@@ -493,6 +494,7 @@ function explainChromeFailure() {
     check((await savedNames()).includes(NAME), 'the server is saved', JSON.stringify(await savedNames()));
     await sleep(300);
     check(!(await sheetOpen()), 'saving closes the drawer');
+    check((await toast()) === `${NAME} added`, 'and says what was added', await toast());
 
     await openSheet(addServer);
     await page.select('#ms-form [name=type]', MEDIA.kind);
@@ -1290,6 +1292,10 @@ function explainChromeFailure() {
     await page.click('#ms-form [name=enabled]');
     await page.click('#ms-form [name=enabled]');
     check(await closes(closeButton), 'put back as it was, it does not ask');
+    await openSheet(firstEdit('media-servers'));
+    await submit('#ms-form');
+    check((await toast()) === `${NAME} saved`, 'saving says so', await toast());
+    check(!!(await until('it to leave', async () => ((await toast()) ? null : true), 8000)), 'and the message leaves by itself');
 
     const deluge2 = `button[hx-get="${delugeRow}"]`;
     await openSheet(deluge2);
@@ -1352,6 +1358,7 @@ function explainChromeFailure() {
       check((await text('dialog[open] .at-dialog-title')) === `Delete ${name}?`, `Delete asks first, naming what goes (${name})`, await text('dialog[open] .at-dialog-title'));
       await settle(() => page.click('dialog[open] .at-btn--danger'));
       check(!(await savedNames()).includes(name) && !(await page.$('#sheet.open')), 'confirming removes it and closes the drawer', JSON.stringify(await savedNames()));
+      check((await toast()) === `${name} deleted` && !(await page.$('dialog[open]')), 'and says so', await toast());
     }
 
     section('Navigation');

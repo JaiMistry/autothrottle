@@ -309,6 +309,7 @@ func TestDrawerSave(t *testing.T) {
 	}
 	expectBody(t, rec, `id="connections" class="at-connections" hx-swap-oob="true"`)
 	expectBody(t, rec, "Living Room")
+	expectToast(t, rec, "Living Room added")
 
 	rec = app.post("/configuration/media-servers", mediaServerForm("Living Room", "emby", "http://emby.lan", "k"))
 	expectStatus(t, rec, http.StatusOK)
@@ -316,6 +317,44 @@ func TestDrawerSave(t *testing.T) {
 		t.Errorf("a refused save went to %q", rec.Header().Get("HX-Retarget"))
 	}
 	expectBody(t, rec, "already exists")
+	expectToast(t, rec, "")
+}
+
+func expectToast(t *testing.T, rec *httptest.ResponseRecorder, want string) {
+	t.Helper()
+	_, got, _ := strings.Cut(rec.Body.String(), `class="at-toast-text">`)
+	got, _, _ = strings.Cut(got, "<")
+	if got != want {
+		t.Errorf("toast = %q, want %q", got, want)
+	}
+}
+
+func TestDrawerSaysWhatChanged(t *testing.T) {
+	app := newApp(t)
+	ms, dl := app.mediaServer("Jelly", "jellyfin", "http://jf.lan"), app.downloader("qBit")
+	app.htmx = true
+
+	form := mediaServerForm("Tom & <b>", "jellyfin", "http://jf.lan", "k")
+	form.Set("id", fmt.Sprint(ms))
+	expectToast(t, app.post("/configuration/media-servers", form), "Tom &amp; &lt;b&gt; saved")
+
+	for path, want := range map[string]string{
+		fmt.Sprintf("/configuration/media-servers/%d/delete", ms): "Tom &amp; &lt;b&gt; deleted",
+		fmt.Sprintf("/configuration/downloaders/%d/delete", dl):   "qBit deleted",
+	} {
+		rec := app.post(path, nil)
+		expectStatus(t, rec, http.StatusOK)
+		if rec.Header().Get("HX-Trigger") != "at-sheet-close" || rec.Header().Get("HX-Reswap") != "none" {
+			t.Errorf("%s: headers = %v", path, rec.Header())
+		}
+		expectBody(t, rec, `id="connections" class="at-connections" hx-swap-oob="true"`)
+		expectToast(t, rec, want)
+		// Already gone, from another tab say: nothing to announce.
+		expectToast(t, app.post(path, nil), "")
+	}
+	if body := app.get("/configuration?tab=connections").Body.String(); strings.Contains(body, `class="at-toast"`) {
+		t.Error("a page opened afresh shows a toast")
+	}
 }
 
 func TestConnectionStatusDots(t *testing.T) {

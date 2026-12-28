@@ -248,7 +248,29 @@
       if (over > 0) anchor.style.left = (-6 - Math.ceil(over)) + "px";
     });
   });
-  document.body.addEventListener("at-sheet-close", function () { setSheet(false); });
+  document.body.addEventListener("at-sheet-close", function () {
+    var dialog = document.querySelector("#sheet dialog[open]"); // Delete's
+    if (dialog) dialog.close();
+    setSheet(false);
+  });
+
+  /* ── Toast ───────────────────────────────────────────────────────
+     The server's markup, out of band. It leaves by itself, and stays
+     while the pointer rests on it. */
+  document.body.addEventListener("htmx:oobAfterSwap", function (e) {
+    var toast = e.detail.target && e.detail.target.id === "toasts" && e.detail.target.querySelector(".at-toast");
+    if (!toast) return;
+    var timer;
+    function wait() {
+      timer = setTimeout(function () {
+        toast.classList.add("leaving");
+        setTimeout(function () { toast.remove(); }, 200);
+      }, 4500);
+    }
+    toast.addEventListener("mouseenter", function () { clearTimeout(timer); });
+    toast.addEventListener("mouseleave", wait);
+    wait();
+  });
 
   /* ── Status dots ────────────────────────────────────────────────
      One fixed hover card for every dot, so a table's horizontal scroll
