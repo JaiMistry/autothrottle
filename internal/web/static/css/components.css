@@ -133,6 +133,8 @@ html[data-rail="collapsed"] .at-shell .at-rail-foot form { grid-row: 2; grid-col
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* Uncovered as the rail widens, not cut to a new "Auto…" each frame. */
+.at-rail .at-rail-name { text-overflow: clip; }
 .at-brand { transition: opacity var(--dur-fast) var(--ease-standard); }
 .at-brand:hover { opacity: .82; }
 
