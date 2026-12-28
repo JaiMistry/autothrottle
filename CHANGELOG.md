@@ -22,6 +22,8 @@ and AutoThrottle adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - A media server that goes offline while nothing is playing now shows as unreachable.
+- Ignoring local network playback now goes by the local networks set in Jellyfin or Emby, if there are any.
+- The Logs page now warns when Jellyfin sees several devices at one address, and says how to fix it.
 
 ## [1.2.2] - 2026-12-21
 
