@@ -157,8 +157,8 @@
 
 {{/* Args: Legend, Tone, DownName, UpName, Down, Up, Note, and Warn: shown
      while both rates are 0 (WarnOn for the first render, app.js after).
-     NoteHint ends the note with a hint for the types in NoteHintTypes only,
-     NoteHintOn saying whether the first render is one of them. */}}
+     NoteTypes ends the note with a hint for each download client that has a
+     RateNote, shown for the Type chosen. */}}
 {{define "ratepair"}}<fieldset class="at-ratepair">
   {{if .Legend}}<legend class="at-ratepair-legend{{if ne .Tone "warn"}} at-ratepair-legend--default{{end}}">{{.Legend}}
     {{- if .Hint}}<span class="at-hint">
@@ -175,10 +175,10 @@
     {{template "ratefield" dict "Name" .DownName "Label" "Download" "Value" .Down "Dir" "down"}}
   </div>
   {{if .Note}}<span class="at-ratepair-note">
-    {{- if .NoteHint}}{{leadWords .Note}}{{/* The hint wraps with the last word, never alone. */}}<span class="at-nowrap">{{lastWord .Note}}<span class="at-hint" data-types="{{.NoteHintTypes}}"{{if not .NoteHintOn}} hidden{{end}}>
-      <button type="button" class="at-hint-dot" aria-label="{{.NoteHint}}" aria-describedby="{{.NoteHintID}}">?</button>
-      <span class="at-hint-anchor"><span class="at-hint-bubble" id="{{.NoteHintID}}" role="tooltip">{{.NoteHint}}</span></span>
-    </span></span>
+    {{- if .NoteTypes}}{{leadWords .Note}}{{/* The hint wraps with the last word, never alone. */}}<span class="at-nowrap">{{lastWord .Note}}{{range .NoteTypes}}{{if .RateNote}}<span class="at-hint" data-types="{{.Type}}"{{if ne .Type $.Type}} hidden{{end}}>
+      <button type="button" class="at-hint-dot" aria-label="{{.RateNote}}" aria-describedby="hint-{{.Type}}-units">?</button>
+      <span class="at-hint-anchor"><span class="at-hint-bubble" id="hint-{{.Type}}-units" role="tooltip">{{.RateNote}}</span></span>
+    </span>{{end}}{{end}}</span>
     {{- else}}{{.Note}}{{end -}}
   </span>{{end}}
   {{if .Warn}}<span class="at-ratepair-note" data-tone="warn" data-ratewarn{{if not .WarnOn}} hidden{{end}}>{{.Warn}}</span>{{end}}
@@ -496,16 +496,14 @@
         <input class="at-input" type="text" name="name" value="{{.EditDownloader.Name}}"{{if not .EditDownloaderID}} data-autoname="{{.EditDownloader.Name}}"{{end}} required></label>
       <label class="at-field"><span class="at-field-label">Type</span>
         <select class="at-select" name="type">
-          <option value="qbittorrent" data-placeholder="http://192.168.1.20:8080" {{if or (eq .EditDownloader.Type "qbittorrent") (not .EditDownloaderID)}}selected{{end}}>qBittorrent</option>
-          <option value="transmission" data-placeholder="http://192.168.1.20:9091" {{if eq .EditDownloader.Type "transmission"}}selected{{end}}>Transmission</option>
-          <option value="deluge" data-placeholder="http://192.168.1.20:8112" {{if eq .EditDownloader.Type "deluge"}}selected{{end}}>Deluge</option>
+          {{range downloaderTypes}}<option value="{{.Type}}" data-placeholder="http://192.168.1.20:{{.Port}}" {{if eq .Type $.EditDownloader.Type}}selected{{end}}>{{.Label}}</option>
+          {{end}}
         </select></label>
       <label class="at-field"><span class="at-field-label">URL</span>
-        <input class="at-input at-input--mono" type="text" name="url" value="{{.EditDownloader.URL}}" placeholder="http://192.168.1.20:{{if eq .EditDownloader.Type "transmission"}}9091{{else if eq .EditDownloader.Type "deluge"}}8112{{else}}8080{{end}}" required>
+        <input class="at-input at-input--mono" type="text" name="url" value="{{.EditDownloader.URL}}" placeholder="http://192.168.1.20:{{range downloaderTypes}}{{if eq .Type $.EditDownloader.Type}}{{.Port}}{{end}}{{end}}" required>
         <span class="at-field-hint">As reachable from {{host}}</span></label>
       <div style="display:grid;gap:var(--space-6);grid-template-columns:repeat(auto-fit,minmax(min(200px,100%),1fr))">
-        {{/* Deluge's Web UI has a password and no username. */}}
-        <label class="at-field" data-types="qbittorrent transmission"><span class="at-field-label">Username</span>
+        <label class="at-field" data-types="{{usernameTypes}}"><span class="at-field-label">Username</span>
           <input class="at-input" type="text" name="username" value="{{.EditDownloader.Username}}" autocomplete="off"></label>
         {{template "credentialfield" dict "Label" "Password" "Name" "password" "HasCredential" .EditDownloader.HasCredential "Placeholder" ""}}
       </div>
@@ -520,13 +518,12 @@
         "DownName" "backup_download_limit" "UpName" "backup_upload_limit"
         "Down" .EditDownloader.BackupDownloadLimit "Up" .EditDownloader.BackupUploadLimit
         "Note" "Rates are KB/s. 0 means unlimited, and the field says so as you type."
-        "NoteHint" "Transmission counts a kB as 1,000 bytes, not 1,024, so it will show a slightly higher number on the client itself than you set here, such as 922 for 900."
-        "NoteHintID" "hint-transmission-units" "NoteHintTypes" "transmission"
-        "NoteHintOn" (eq .EditDownloader.Type "transmission")
+        "NoteTypes" downloaderTypes "Type" .EditDownloader.Type
         "Warn" "Both throttled rates are 0 (unlimited), so throttling won't slow this client. Set at least one."
         "WarnOn" (and (eq .EditDownloader.BackupDownloadLimit 0) (eq .EditDownloader.BackupUploadLimit 0))}}
-      {{template "altspeed" dict "Type" "qbittorrent" "Label" "qBittorrent" "On" (and .EditDownloader.AlternativeSpeed (eq .EditDownloader.Type "qbittorrent")) "Shown" (or (eq .EditDownloader.Type "qbittorrent") (not .EditDownloaderID))}}
-      {{template "altspeed" dict "Type" "transmission" "Label" "Transmission" "On" (and .EditDownloader.AlternativeSpeed (eq .EditDownloader.Type "transmission")) "Shown" (eq .EditDownloader.Type "transmission")}}
+      {{range downloaderTypes}}{{if .AlternativeSpeed}}{{$shown := eq .Type $.EditDownloader.Type}}
+      {{template "altspeed" dict "Type" .Type "Label" .Label "On" (and $shown $.EditDownloader.AlternativeSpeed) "Shown" $shown}}
+      {{- end}}{{end}}
       {{template "schedulesection" .Schedule}}
       <label class="at-check-label">
         <input class="at-checkbox" type="checkbox" name="enabled" {{if .EditDownloader.Enabled}}checked{{end}}>

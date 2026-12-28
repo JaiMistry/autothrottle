@@ -285,7 +285,8 @@ func (s *Server) fillSheet(data *configPageData, sheet string, id int64) bool {
 	data.Sheet = sheet
 	// New entries start enabled, and named after their default type.
 	data.EditMediaServer = mediaServerView{Name: "Plex", Enabled: true}
-	data.EditDownloader = downloaderView{Name: "qBittorrent", Enabled: true}
+	first := clients.Downloaders()[0]
+	data.EditDownloader = downloaderView{Name: first.Label, Type: first.Type, Enabled: true}
 	if sheet == "downloader" {
 		data.Schedule = s.schedulePanel(id)
 	}

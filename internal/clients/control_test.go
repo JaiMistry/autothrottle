@@ -236,10 +236,14 @@ func TestDelugeSchedulerSwitch(t *testing.T) {
 	}
 }
 
-// Every type AutoThrottle supports has a switch and words for it.
+// Every type AutoThrottle supports is described in full, and has a switch
+// and words for it.
 func TestEveryClientHasASchedulerSwitch(t *testing.T) {
-	for _, dlType := range []string{"qbittorrent", "transmission", "deluge"} {
-		c := SchedulerCopyFor(dlType)
+	for _, d := range Downloaders() {
+		dlType, c := d.Type, SchedulerCopyFor(d.Type)
+		if d.Label == "" || d.Port == "" || d.Limiter == nil || d.Test == nil {
+			t.Errorf("%s is missing something: %+v", dlType, d)
+		}
 		if SchedulerSwitchFor(dlType) == nil || c.Label == "" || c.Feature == "" || c.Short == "" || len(c.Steps) == 0 || c.Confirm == "" || c.ConfirmLabel == "" || c.Log == "" {
 			t.Errorf("%s: %+v", dlType, c)
 		}

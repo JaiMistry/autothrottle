@@ -96,8 +96,8 @@ type schedulePanel struct {
 
 func (s *Server) schedulePanel(id int64) schedulePanel {
 	p := schedulePanel{Windows: []windowForm{}, Clients: map[string]clients.SchedulerCopy{}}
-	for _, t := range []string{"qbittorrent", "transmission", "deluge"} {
-		p.Clients[t] = clients.SchedulerCopyFor(t)
+	for _, d := range clients.Downloaders() {
+		p.Clients[d.Type] = clients.SchedulerCopyFor(d.Type)
 	}
 	if id == 0 {
 		return p

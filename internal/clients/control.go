@@ -80,7 +80,7 @@ func HasAlternativeSpeed(downloaderType string) bool {
 // SchedulerCopy is what the page says about a client's own scheduler, in
 // the client's words.
 type SchedulerCopy struct {
-	Label   string // the client
+	Label   string // the client, from its Downloader
 	Feature string // the setting, as the client names it
 	Short   string // what the dialog's title turns off
 	// Steps are how to turn it off by hand. **Bold** is a name on screen.
@@ -91,45 +91,8 @@ type SchedulerCopy struct {
 }
 
 // SchedulerCopyFor is the wording for a downloader's type.
-func SchedulerCopyFor(downloaderType string) SchedulerCopy { return schedulerCopy[downloaderType] }
-
-var schedulerCopy = map[string]SchedulerCopy{
-	"qbittorrent": {
-		Label:   "qBittorrent",
-		Feature: "Schedule the use of alternative rate limits",
-		Short:   "alternative speed schedule",
-		Steps: []string{
-			"Open qBittorrent and go to **Tools** → **Options** → **Speed**.",
-			"Under **Alternative Rate Limits**, untick **Schedule the use of alternative rate limits**.",
-			"Click **Save**.",
-		},
-		Confirm:      "This turns off qBittorrent's alternative speed schedule. Your schedule times are kept, so you can turn it back on in qBittorrent.",
-		ConfirmLabel: "Turn it off",
-		Log:          "turned off qBittorrent's alternative speed schedule from AutoThrottle",
-	},
-	"transmission": {
-		Label:   "Transmission",
-		Feature: "Scheduled times",
-		Short:   "scheduled times for alternative speed",
-		Steps: []string{
-			"Open Transmission and go to **Preferences** → **Speed**.",
-			"Under **Alternative Speed Limits**, untick **Scheduled times**.",
-		},
-		Confirm:      "This turns off Transmission's scheduled times for alternative speed. Your times are kept, so you can turn them back on in Transmission.",
-		ConfirmLabel: "Turn it off",
-		Log:          "turned off Transmission's scheduled times for alternative speed from AutoThrottle",
-	},
-	"deluge": {
-		Label:   "Deluge",
-		Feature: "Scheduler plugin",
-		Short:   "Scheduler plugin",
-		Steps: []string{
-			"Open Deluge and go to **Preferences** → **Plugins**.",
-			"Untick **Scheduler**.",
-			"Click **Apply**, then **OK**.",
-		},
-		Confirm:      "This disables Deluge's Scheduler plugin. Its schedule is kept, so you can enable the plugin again in Deluge. If the plugin had paused Deluge, AutoThrottle resumes it.",
-		ConfirmLabel: "Disable the plugin",
-		Log:          "disabled Deluge's Scheduler plugin from AutoThrottle",
-	},
+func SchedulerCopyFor(downloaderType string) SchedulerCopy {
+	d, _ := downloaderFor(downloaderType)
+	d.Scheduler.Label = d.Label
+	return d.Scheduler
 }
