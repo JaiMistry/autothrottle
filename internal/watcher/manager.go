@@ -86,8 +86,8 @@ func (m *Manager) Start(ctx context.Context) {
 // healthCheckInterval can be short: health reads memory only.
 const healthCheckInterval = 2 * time.Second
 
-// watchHealth announces a watcher starting, stopping, connecting or
-// dropping. Polled here rather than threaded out of every client.
+// watchHealth announces a watcher starting, stopping, connecting,
+// dropping or losing contact. Polled here rather than threaded out of every client.
 func (m *Manager) watchHealth(ctx context.Context) {
 	last := m.health()
 	t := time.NewTicker(healthCheckInterval)
@@ -105,13 +105,15 @@ func (m *Manager) watchHealth(ctx context.Context) {
 	}
 }
 
-// health is whether each running watcher is connected.
-func (m *Manager) health() map[int64]bool {
+// feedHealth is what the page shows of a watcher's connection.
+type feedHealth struct{ connected, lost bool }
+
+func (m *Manager) health() map[int64]feedHealth {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	out := make(map[int64]bool, len(m.running))
+	out := make(map[int64]feedHealth, len(m.running))
 	for id, h := range m.running {
-		out[id] = h.watcher.Connection().Connected
+		out[id] = feedHealth{h.watcher.Connection().Connected, m.lost[id]}
 	}
 	return out
 }

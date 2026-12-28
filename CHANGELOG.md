@@ -7,6 +7,10 @@ and AutoThrottle adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- A media server that goes offline while nothing is playing now shows as unreachable on the Dashboard and in Configuration. The Dashboard used to keep saying Connecting, and Configuration kept saying Connected.
+
 ## [1.2.2] - 2026-12-21
 
 ### Fixed

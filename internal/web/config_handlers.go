@@ -58,10 +58,19 @@ type statusDot struct {
 }
 
 func (s *Server) serverDot(ms db.MediaServer, sessions int) statusDot {
+	lost := false
+	if s.watchers != nil {
+		conn, known := s.watchers.Connection(ms.ID)
+		lost = known && !conn.Connected && conn.Unreachable
+	}
 	switch {
 	case !ms.Enabled:
 		return statusDot{"faint", "Disabled", "Not watched for playback"}
 	case s.watchers != nil && !s.watchers.Running(ms.ID):
+		return statusDot{"critical", "Unreachable", "Unable to connect"}
+	case lost && sessions > 0:
+		return statusDot{"critical", "Unreachable", "Holding the throttle from the last playback seen"}
+	case lost:
 		return statusDot{"critical", "Unreachable", "Unable to connect"}
 	case sessions > 0:
 		return statusDot{"good", "Connected", count(sessions, "active session", "active sessions")}
