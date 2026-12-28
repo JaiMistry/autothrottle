@@ -20,13 +20,16 @@ import (
 // notification WebSocket. Unlike Plex's, it pushes the whole session
 // list on a timer once subscribed, so state changes are found by diffing
 // lists; it closes a client that misses its keepalive; and it has no
-// locality flag (see embySessionIsLocal).
+// locality flag (see embyNetworks).
 type EmbyWatcher struct {
 	BaseURL           string
 	APIKey            string
 	SkipLocalPlayback bool
 	// SkipAudioPlayback leaves out music, audiobooks and podcasts.
 	SkipAudioPlayback bool
+	// OnSharedAddress, if set, is told once of an address several devices
+	// share, which is usually a proxy the server doesn't know about.
+	OnSharedAddress func(address string)
 
 	flavor embyFlavor
 	events chan SessionEvent
@@ -38,6 +41,11 @@ type EmbyWatcher struct {
 	// survives a reconnect, so sessions that ended meanwhile are reported
 	// stopped by the first list after.
 	active map[string]Session
+	// networks is what the server counts as local, read at networksAt.
+	networks   embyNetworks
+	networksAt time.Time
+
+	sharedAddressOnce sync.Once
 
 	finales finaleCache
 }
@@ -121,6 +129,9 @@ func (w *EmbyWatcher) connectAndListen(ctx context.Context) error {
 	}
 	defer func() { _ = c.CloseNow() }()
 	w.conn.connected()
+
+	// Before the first list, which is filtered by them.
+	w.refreshNetworks(ctx)
 
 	conn := &embyConn{c: c}
 
@@ -244,6 +255,7 @@ func (w *EmbyWatcher) activeSet(ctx context.Context, sessions []embySession) map
 	active := make(map[string]Session, len(sessions))
 	present := make(map[string]bool, len(sessions))
 	now := time.Now()
+	networks := w.localNetworks()
 	for _, s := range sessions {
 		if s.ID == "" {
 			continue
@@ -252,7 +264,7 @@ func (w *EmbyWatcher) activeSet(ctx context.Context, sessions []embySession) map
 		if !embyStateCounts(s) {
 			continue
 		}
-		if w.SkipLocalPlayback && embySessionIsLocal(s.RemoteEndPoint) {
+		if w.SkipLocalPlayback && networks.isLocal(s.RemoteEndPoint) {
 			continue
 		}
 		if w.SkipAudioPlayback && s.NowPlayingItem.isAudio() {
@@ -265,7 +277,7 @@ func (w *EmbyWatcher) activeSet(ctx context.Context, sessions []embySession) map
 			Key: s.ID, Title: s.label(), Device: s.DeviceName,
 			Position: s.position(), PositionAt: time.Now(), Duration: s.duration(),
 			Paused:  s.PlayState.IsPaused,
-			Local:   embySessionIsLocal(s.RemoteEndPoint),
+			Local:   networks.isLocal(s.RemoteEndPoint),
 			Episode: s.NowPlayingItem.Type == "Episode",
 			Finale:  w.finale(ctx, s),
 			ItemID:  s.NowPlayingItem.ID,
@@ -284,6 +296,8 @@ func (w *EmbyWatcher) Snapshot(ctx context.Context) ([]Session, error) {
 		return nil, err
 	}
 
+	w.refreshNetworks(ctx)
+	w.reportSharedAddress(sessions)
 	set := w.activeSet(ctx, sessions)
 
 	w.mu.Lock()
