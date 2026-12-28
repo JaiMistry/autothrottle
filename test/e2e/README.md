@@ -60,6 +60,7 @@ With `KEEP=1`, the stack is on these ports:
 - Disabling throttling from the Dashboard and resuming from the banner, on any page, without nesting a second page
 - Default rates coming back at once when a film stops
 - Local playback being ignored when that option is on
+- On Jellyfin and Emby, a viewer outside the server's own local networks still throttling with that option on
 - Audio-only playback, a track and on Jellyfin and Emby an audiobook, throttling while it counts, releasing when it stops, and being ignored once that option is on
 
 **Between episodes**
@@ -94,7 +95,7 @@ With `KEEP=1`, the stack is on these ports:
 ## In CI
 
 The suite runs nightly, on demand from the Actions tab, and on pull
-requests that change what it tests, such as dependency updates. Each
+requests that change what it tests, once they're ready for review. Each
 media server is its own job in each of two rounds, named for both, such
 as Plex / Pinned:
 
@@ -103,7 +104,8 @@ as Plex / Pinned:
   when the README's minimums do, and `pins_test.go` fails CI until they
   match.
 - **Latest** (`compose.latest.yml`): each server's latest release. It runs
-  nightly beside the pinned round, and on demand it's a checkbox.
+  beside the pinned round nightly and on pull requests, except Renovate's,
+  and on demand it's a checkbox.
 
 While the latest round fails, one issue labelled `upstream` stays open with
 the releases it tested, and closes itself once a run passes. A run whose
