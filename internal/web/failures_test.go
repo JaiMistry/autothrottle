@@ -438,3 +438,30 @@ func TestDashboardUnreachableServerHoldingPlayback(t *testing.T) {
 		t.Error("the held session was dropped")
 	}
 }
+
+// A server that is offline with nothing playing reads Unreachable on both
+// pages once its re-reads fail too. A dropped feed alone is still
+// connecting.
+func TestAnOfflineServerReadsUnreachable(t *testing.T) {
+	app := newApp(t)
+	ms := app.mediaServer("Jelly", "jellyfin", "http://jf.lan")
+	_, _ = app.db.CreateDownloader(db.Downloader{Name: "Off", Type: "transmission", URL: "http://tr.lan"})
+	app.watchers.running[ms], app.watchers.dropped[ms] = true, true
+
+	if states := rowStates(app.get("/dashboard/live").Body.String(), "at-serverrow"); len(states) != 1 || states[0] != "connecting" {
+		t.Errorf("feed down, re-reads fine: rows %v, want connecting", states)
+	}
+	expectBody(t, app.get("/configuration/connections/status"), `aria-label="Connected. No activity detected"`)
+
+	app.watchers.lost[ms] = true
+	live := app.get("/dashboard/live")
+	if states := rowStates(live.Body.String(), "at-serverrow"); len(states) != 1 || states[0] != "unreachable" {
+		t.Errorf("both failing: rows %v, want unreachable", states)
+	}
+	expectBody(t, live, "Unable to connect")
+	expectBody(t, live, "1 backend unreachable")
+	expectBody(t, app.get("/configuration/connections/status"), `aria-label="Unreachable. Unable to connect"`)
+
+	app.sched.HandleSessionEvent(ms, clients.Session{Key: "s", Title: "Andor"}, true)
+	expectBody(t, app.get("/configuration/connections/status"), `aria-label="Unreachable. Holding the throttle from the last playback seen"`)
+}

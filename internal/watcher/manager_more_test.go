@@ -3,6 +3,7 @@ package watcher
 import (
 	"context"
 	"errors"
+	"maps"
 	"testing"
 	"time"
 
@@ -174,9 +175,13 @@ func TestConnectionReportsLostContact(t *testing.T) {
 	m.mu.Unlock()
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
+	before := m.health()
 	go m.reconcileSessions(ctx, id, "Plex", w)
 
 	eventually(t, "the lost contact to show", func() bool { s, _ := m.Connection(id); return s.Unreachable })
+	if maps.Equal(before, m.health()) {
+		t.Error("losing contact is not a change the page is told about")
+	}
 	w.setErr(nil)
 	eventually(t, "the contact to come back", func() bool { s, _ := m.Connection(id); return !s.Unreachable })
 }

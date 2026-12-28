@@ -172,6 +172,10 @@ func (s *Server) buildDashboardData(r *http.Request) (dashboardData, error) {
 					// Counted, but no snapshot has described it yet.
 					row.Detail = s.playingDetail(ms.ID, sessions)
 				}
+			case known && !conn.Connected && conn.Unreachable:
+				row.State = "unreachable"
+				row.Detail = "Unable to connect"
+				unreachable = append(unreachable, unreachableView{ms.Name, "Media server"})
 			case known && !conn.Connected:
 				row.State = "connecting"
 				row.Detail = "No activity detected"
