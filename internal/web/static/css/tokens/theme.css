@@ -6,7 +6,8 @@
 :root{
   --bg:var(--at-paper);
   --surface:var(--at-surface-light);
-  --surface-2:var(--at-surface-light-2);--toast-mark:100%;
+  --surface-2:var(--at-surface-light-2);
+  --toast-mark:100%;
   --text:var(--at-text-light);
   --text-dim:var(--at-text-light-dim);
   --text-faint:var(--at-text-light-faint);
@@ -48,7 +49,8 @@
   :root{
     --bg:var(--at-ink);
     --surface:var(--at-surface-dark);
-    --surface-2:var(--at-surface-dark-2);--toast-mark:0%;
+    --surface-2:var(--at-surface-dark-2);
+    --toast-mark:0%;
     --text:var(--at-text-dark);
     --text-dim:var(--at-text-dark-dim);
     --text-faint:var(--at-text-dark-faint);
@@ -60,7 +62,8 @@
 :root[data-theme="dark"],[data-theme="dark"],[data-theme="autothrottle-dark"]{
   --bg:var(--at-ink);
   --surface:var(--at-surface-dark);
-  --surface-2:var(--at-surface-dark-2);--toast-mark:0%;
+  --surface-2:var(--at-surface-dark-2);
+  --toast-mark:0%;
   --text:var(--at-text-dark);
   --text-dim:var(--at-text-dark-dim);
   --text-faint:var(--at-text-dark-faint);
@@ -70,7 +73,8 @@
 :root[data-theme="light"],[data-theme="light"],[data-theme="autothrottle-light"]{
   --bg:var(--at-paper);
   --surface:var(--at-surface-light);
-  --surface-2:var(--at-surface-light-2);--toast-mark:100%;
+  --surface-2:var(--at-surface-light-2);
+  --toast-mark:100%;
   --text:var(--at-text-light);
   --text-dim:var(--at-text-light-dim);
   --text-faint:var(--at-text-light-faint);
