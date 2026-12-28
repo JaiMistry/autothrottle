@@ -17,7 +17,7 @@
   <a href="https://ca.unraid.net/apps/autothrottle-0xufrs017fz9b0"><img src="https://img.shields.io/badge/Unraid-Community%20Apps-f15a2c" alt="Unraid Community Apps"></a>
 </p>
 
-AutoThrottle slows your download clients while playback is detected on your media server, and reverts them back to their normal speeds once playback ends. It utilizes the server's live feed so changes are detected in near real time. AutoThrottle is also pause- and autoplay-aware, ensuring that rate changes don't flip your downloads back on between episodes, and a paused stream reverts to default rates after a timeout. In addition, streams on your own network can be left out entirely. Throttling can also be globally toggled on or off when needed.
+AutoThrottle manages your download speeds around what's playing on your media server. When playback is detected, your download clients are throttled in near real time, then returned to their default rates once it ends. Pauses and back-to-back episodes don't cause unnecessary rate changes, and custom schedules give you even greater control.
 
 <p align="center">
   <img src=".github/assets/screenshots/dashboard-dark-light.png" width="100%" alt="The Dashboard in dark and light themes">
