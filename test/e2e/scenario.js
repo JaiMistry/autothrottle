@@ -1047,6 +1047,114 @@ function explainChromeFailure() {
         }
         await submit('#dl-form');
       }
+
+      section('Schedules: overlapping, editing and removing windows');
+      const field = (name) => page.$eval(editorField(name), (e) => (e.hidden ? '' : e.textContent.trim()));
+      const canAdd = () => page.$eval(editorField('save'), (b) => !b.disabled);
+      const cards = () => page.$$eval(`${sched} .at-sched-card`, (cs) => cs.map((c) => [
+        c.querySelector('.at-sched-name').textContent, c.querySelector('.at-badge').textContent,
+        c.querySelector('.at-sched-days').getAttribute('aria-label'), c.querySelector('.at-sched-range').getAttribute('aria-label'),
+      ].join(' | ')));
+      const onCard = async (action, name) => { await settled(); await page.click(`${sched} [aria-label="${action} ${name}"]`); };
+      const pickDays = async (...days) => { for (const d of days) await page.click(`${sched} .at-sched-day[aria-label="${d}"]`); };
+      const newWindow = async () => {
+        await settled();
+        await page.click(`${sched} [data-sched-add]`);
+        // Deluge is asked about its own scheduler first.
+        await until('the window to unlock', async () => ((await page.$eval(editorField('lock'), (e) => !e.inert)) ? true : null), 15000);
+      };
+      const closePanel = async () => { await page.keyboard.press('Escape'); await until('the panel to close', async () => ((await sheetOpen()) ? null : true), 5000); };
+
+      await editDownloader('Deluge');
+      await newWindow();
+      check(!(await canAdd()), 'a window needs a name and a day');
+      await setField('name', 'Night');
+      check(!(await canAdd()), 'a name alone is not enough');
+      await pickDays('Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday');
+      await setField('start', '23:00');
+      await setField('end', '23:00');
+      check(/The start and end are the same time/.test(await field('error')) && !(await canAdd()), 'it cannot start and end at the same time', await field('error'));
+      await setField('end', '07:00');
+      check((await field('endhint')) === 'Until 7:00 AM the next day' && (await canAdd()), 'one past midnight says it ends the next day', await field('endhint'));
+      await setField('d', '1.5');
+      check(/Rates are whole numbers/.test(await field('error')) && !(await canAdd()), 'a rate must be a whole number', await field('error'));
+      await setField('d', 4000);
+      await press('Add window');
+
+      await newWindow();
+      await setField('name', 'Morning');
+      await pickDays('Saturday');
+      await setField('start', '06:00');
+      await setField('end', '09:00');
+      check(/^Overlaps Night on Saturday, 6:00 AM–7:00 AM\./.test(await field('error')) && !(await canAdd()),
+        "Saturday morning overlaps Friday's night, and it says when", await field('error'));
+      await setField('start', '07:00');
+      check((await field('error')) === '' && (await canAdd()), 'starting as the other ends is no overlap', await field('error'));
+      await page.click('#dl-form [data-submit]');
+      check((await field('error')) === 'Add this window or cancel it before you save.' && (await sheetOpen()), 'Save waits for the window still open', await field('error'));
+      await press('Add window');
+      await submit('#dl-form');
+      check(!(await sheetOpen()), 'both are saved', await text('#sheet'));
+
+      const night = 'Night | Throttle | Weekdays | 11:00 PM until 7:00 AM the next day';
+      const morning = 'Morning | Throttle | Sat | 7:00 AM–9:00 AM';
+      const list = async (...want) => { await editDownloader('Deluge'); const got = await cards(); return [JSON.stringify(got) === JSON.stringify(want), JSON.stringify(got)]; };
+      let [same, got] = await list(night, morning);
+      check(same, 'and are there when the panel opens again', got);
+
+      await onCard('Edit', 'Night');
+      check((await page.$eval(editorField('d'), (e) => e.value)) === '4000', 'editing one starts from what was saved');
+      check((await field('error')) === '' && (await canAdd()), 'and it does not overlap itself', await field('error'));
+      await setField('end', '08:00');
+      check(/^Overlaps Morning on Saturday, 7:00 AM–8:00 AM\./.test(await field('error')) && !(await canAdd()), 'moving it onto the other is refused', await field('error'));
+      await press('Cancel');
+      check(JSON.stringify(await cards()) === JSON.stringify([night, morning]), 'Cancel leaves it as it was', JSON.stringify(await cards()));
+      await onCard('Edit', 'Night');
+      await setField('name', 'Weeknights');
+      await pickDays('Friday');
+      await setField('end', '08:00');
+      await press("Don't throttle");
+      await press('Update window');
+      await submit('#dl-form');
+      const weeknights = "Weeknights | Don't throttle | Mon–Thu | 11:00 PM until 8:00 AM the next day";
+      [same, got] = await list(weeknights, morning);
+      check(same, 'an edited window is saved with its changes', got);
+
+      await onCard('Remove', 'Morning');
+      check(JSON.stringify(await cards()) === JSON.stringify([weeknights]), 'Remove takes one off the list', JSON.stringify(await cards()));
+      await closePanel();
+      [same, got] = await list(weeknights, morning);
+      check(same, 'closing without saving keeps it', got);
+      await onCard('Remove', 'Morning');
+      await onCard('Remove', 'Weeknights');
+      check(!!(await page.$(`${sched} .at-sched-tile`)), 'with none left, it offers the first again');
+
+      // One in force from an hour ago to an hour from now, whatever the time.
+      const delugeAt = (down, up, what) => until(what, async () => { const l = await deluge.limits(); return l.down === down && l.up === up ? true : null; }, 20000);
+      await newWindow();
+      await setField('name', 'Right now');
+      await pickDays('Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday');
+      await setField('start', wall(Date.now() - 3600000));
+      await setField('end', wall(Date.now() + 3600000));
+      await setField('d', 3000);
+      await setField('u', 300);
+      await press('Add window');
+      await submit('#dl-form');
+      check(!!(await delugeAt(3000, 300, "the new window's rates")), 'a window saved during its own hours applies at once', JSON.stringify(await deluge.limits()));
+      await editDownloader('Deluge');
+      await onCard('Edit', 'Right now');
+      await setField('d', 2000);
+      await setField('u', 200);
+      await press('Update window');
+      await submit('#dl-form');
+      check(!!(await delugeAt(2000, 200, 'the edited rates')), 'editing it changes the rates in force', JSON.stringify(await deluge.limits()));
+      await editDownloader('Deluge');
+      await onCard('Remove', 'Right now');
+      await submit('#dl-form');
+      check(!!(await delugeAt(0, 0, 'the Default rates')), 'removing it goes back to Default', JSON.stringify(await deluge.limits()));
+      await editDownloader('Deluge');
+      check((await cards()).length === 0, 'and no window is left', JSON.stringify(await cards()));
+      await closePanel();
     }
 
     section('Editing');
