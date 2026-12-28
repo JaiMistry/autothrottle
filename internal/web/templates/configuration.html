@@ -30,6 +30,17 @@
 <aside class="at-sheet{{if .Sheet}} open{{end}}" id="sheet" aria-label="Connection details"{{if not .Sheet}} inert{{end}}>
   <div id="sheet-body" class="at-sheet-body">{{if .Sheet}}{{template "sheetbody" .}}{{end}}</div>
 </aside>
+{{/* app.js opens it, and says what would be lost. */}}
+<dialog class="at-dialog" id="discard-dialog" aria-labelledby="discard-title">
+  <div class="at-dialog-panel">
+    <h3 class="at-dialog-title" id="discard-title">Discard changes?</h3>
+    <p class="at-dialog-body"></p>
+    <div class="at-dialog-actions">
+      <button class="at-btn" type="button" data-discard-keep>Keep editing</button>
+      <button class="at-btn at-btn--danger" type="button" data-discard>Discard changes</button>
+    </div>
+  </div>
+</dialog>
 
 {{else if eq $tab "mappings"}}
 {{if and .MediaServers .Downloaders}}

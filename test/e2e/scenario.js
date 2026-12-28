@@ -413,6 +413,13 @@ function explainChromeFailure() {
     await page.waitForSelector('#sheet.open');
     await sleep(300); // let it finish sliding in before clicking inside it
   }
+  const asking = () => page.$eval('#discard-dialog', (d) => d.open);
+  // Esc, giving up whatever was changed.
+  async function abandonSheet() {
+    await page.keyboard.press('Escape');
+    if (await asking()) await page.click('#discard-dialog [data-discard]');
+    await sleep(300);
+  }
   const addServer = '.at-addrow[hx-get="/configuration/media-servers/new"]';
   const addDownloader = '.at-addrow[hx-get="/configuration/downloaders/new"]';
   const sheetOpen = () => page.$eval('#sheet', (e) => e.classList.contains('open'));
@@ -497,8 +504,7 @@ function explainChromeFailure() {
     check((await text('#sheet-error .at-alert')).includes('already added'), 'adding the same server twice is refused with a reason', await text('#sheet-error .at-alert'));
     check(await sheetOpen() && (await page.$eval('#ms-form [name=name]', (e) => e.value)) === `${NAME} again`,
       'the refusal leaves the drawer open with what was typed');
-    await page.keyboard.press('Escape');
-    await sleep(300);
+    await abandonSheet();
     check(!(await sheetOpen()), 'Esc closes the drawer');
     check((await savedNames()).filter((n) => n.startsWith(NAME)).length === 1, 'and nothing was added');
 
@@ -512,8 +518,7 @@ function explainChromeFailure() {
     await submit('#ms-form');
     check((await text('#sheet-error .at-alert')).includes(`same server as "${NAME}"`),
       'the same server under another address is refused, by the ID it reports', await text('#sheet-error .at-alert'));
-    await page.keyboard.press('Escape');
-    await sleep(300);
+    await abandonSheet();
     check((await savedNames()).filter((n) => n.startsWith(NAME)).length === 1, 'and nothing was added');
 
     section('Download clients');
@@ -1114,7 +1119,7 @@ function explainChromeFailure() {
         // Deluge is asked about its own scheduler first.
         await until('the window to unlock', async () => ((await page.$eval(editorField('lock'), (e) => !e.inert)) ? true : null), 15000);
       };
-      const closePanel = async () => { await page.keyboard.press('Escape'); await until('the panel to close', async () => ((await sheetOpen()) ? null : true), 5000); };
+      const closePanel = async () => { await abandonSheet(); await until('the panel to close', async () => ((await sheetOpen()) ? null : true), 5000); };
 
       await editDownloader('Deluge');
       await newWindow();
@@ -1225,8 +1230,7 @@ function explainChromeFailure() {
     check(!(await canSave('#ms-form')), 'changing its address does');
     await fill('#ms-form [name=url]', savedUrl);
     check(await canSave('#ms-form'), 'and changing it back does not');
-    await page.keyboard.press('Escape');
-    await sleep(300);
+    await abandonSheet();
     const qbRow = await page.$$eval('button[hx-get^="/configuration/downloaders/"][hx-get$="/edit"]',
       (bs) => bs.find((b) => b.closest('tr').innerText.includes('qBittorrent')).getAttribute('hx-get'));
     await openSheet(`button[hx-get="${qbRow}"]`);
@@ -1235,8 +1239,7 @@ function explainChromeFailure() {
     check(await canSave('#dl-form'), 'renaming a downloader or changing its rates needs no new test');
     await fill('#dl-form [name=username]', 'someone-else');
     check(!(await canSave('#dl-form')), 'changing its username asks for the password again');
-    await page.keyboard.press('Escape');
-    await sleep(300);
+    await abandonSheet();
     const delugeRow = await page.$$eval('button[hx-get^="/configuration/downloaders/"][hx-get$="/edit"]',
       (bs) => bs.find((b) => b.closest('tr').innerText.includes('Deluge')).getAttribute('hx-get'));
     await openSheet(`button[hx-get="${delugeRow}"]`);
@@ -1252,8 +1255,74 @@ function explainChromeFailure() {
     check(await canSave('#dl-form'), 'or clearing it again');
     await fill('#dl-form [name=url]', 'http://192.0.2.1:8112');
     check(!(await canSave('#dl-form')), 'changing its address asks for the password again');
-    await page.keyboard.press('Escape');
-    await sleep(300);
+    await abandonSheet();
+
+    section('Unsaved changes');
+    const firstEdit = (kind) => `button[hx-get^="/configuration/${kind}/"][hx-get$="/edit"]`;
+    const closes = async (how) => { await how(); await sleep(300); return !(await asking()) && !(await sheetOpen()); };
+    const asks = async (how) => { await how(); await sleep(100); return (await asking()) && (await sheetOpen()); };
+    const esc = () => page.keyboard.press('Escape');
+    const closeButton = () => page.click('#sheet [data-sheet-close]');
+    const outside = () => page.mouse.click(20, 450);
+    const discard = async () => { await page.click('#discard-dialog [data-discard]'); await sleep(300); };
+    const formValue = (sel) => page.$eval(sel, (e) => e.value);
+
+    await openSheet(addServer);
+    check(await closes(esc), 'an untouched new entry closes without asking');
+    await openSheet(addServer);
+    await fill('#ms-form [name=url]', 'http://192.0.2.1');
+    check(await asks(closeButton) && (await text('#discard-dialog')).includes("What you entered hasn't been saved."), 'one with something in it asks first', await text('#discard-dialog'));
+    await discard();
+    check(!(await sheetOpen()), 'and closes once told to');
+
+    await openSheet(firstEdit('media-servers'));
+    check(await closes(outside), 'an untouched one closes without asking');
+    await openSheet(firstEdit('media-servers'));
+    await fill('#ms-form [name=name]', 'Something else');
+    check(await asks(esc) && (await text('#discard-dialog')).includes(`Your changes to ${NAME} haven't been saved.`), 'a renamed one asks, by its saved name', await text('#discard-dialog'));
+    await esc();
+    await sleep(100);
+    check(!(await asking()) && (await sheetOpen()) && (await formValue('#ms-form [name=name]')) === 'Something else', 'Esc again goes back to what was typed');
+    check(await asks(outside), 'a click outside asks too');
+    await page.click('#discard-dialog [data-discard-keep]');
+    check(!(await asking()) && (await sheetOpen()), 'Keep editing does as it says');
+    await fill('#ms-form [name=name]', `${NAME} `);
+    await page.click('#ms-form [name=enabled]');
+    await page.click('#ms-form [name=enabled]');
+    check(await closes(closeButton), 'put back as it was, it does not ask');
+
+    const deluge2 = `button[hx-get="${delugeRow}"]`;
+    await openSheet(deluge2);
+    await fill('#dl-form [name=default_download_limit]', '');
+    check(await closes(esc), 'a rate of 0 left blank is no change');
+    await openSheet(deluge2);
+    const savedRate = await formValue('#dl-form [name=backup_download_limit]');
+    await fill('#dl-form [name=backup_download_limit]', '4321');
+    check(await asks(esc), 'another rate is');
+    await discard();
+    await openSheet(deluge2);
+    check((await formValue('#dl-form [name=backup_download_limit]')) === savedRate, 'discarding leaves the saved one');
+    await page.select('#dl-form [name=type]', 'transmission');
+    check(await asks(esc), 'so is another type');
+    await page.click('#discard-dialog [data-discard-keep]');
+    await page.select('#dl-form [name=type]', 'deluge');
+    check(await closes(esc), 'until it is put back');
+
+    await openSheet(deluge2);
+    await page.click('#dl-form [data-sched-add]');
+    await until('the window to unlock', async () => ((await page.$eval('#dl-form .at-sched-editor [data-f="lock"]', (e) => !e.inert)) ? true : null), 15000);
+    check(await closes(esc), 'a time window with nothing filled in is no change');
+    await openSheet(deluge2);
+    await page.click('#dl-form [data-sched-add]');
+    await until('the window to unlock', async () => ((await page.$eval('#dl-form .at-sched-editor [data-f="lock"]', (e) => !e.inert)) ? true : null), 15000);
+    await page.type('#dl-form .at-sched-editor [data-f="name"]', 'Half done');
+    check(await asks(esc), 'a half-filled one is');
+    await page.click('#discard-dialog [data-discard-keep]');
+    await page.$eval('#dl-form .at-hint-link', (a) => a.click());
+    await sleep(100);
+    check((await asking()) && page.url().includes('tab=connections'), 'a link out of the panel asks too');
+    await page.click('#discard-dialog [data-discard]');
+    check(!!(await until('the link to be followed', async () => (page.url().includes('tab=mappings') ? true : null), 5000)), 'and is followed once told to', page.url());
 
     section('Logs');
     // Every client's lines, not just the newest twenty.

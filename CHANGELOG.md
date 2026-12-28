@@ -13,6 +13,7 @@ and AutoThrottle adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - "Use alternative speed while throttling" for qBittorrent and Transmission, off by default.
 - Disable throttling can end by itself at a time you choose.
 - The database is copied to `autothrottle-before-upgrade.db` before an update changes it.
+- Closing a media server or download client with unsaved changes now asks before discarding them.
 
 ### Changed
 

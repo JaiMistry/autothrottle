@@ -72,6 +72,12 @@
     }
     return "";
   }
+  // Windows as compared: the same ones in another order are no change.
+  function same(windows) {
+    return windows.map(function (w) {
+      return JSON.stringify([w.name.trim(), w.days, w.start, w.end, w.u, w.d, w.throttle]);
+    }).sort().join();
+  }
 
   /* ── Building blocks ─────────────────────────────────────────── */
   function el(tag, attrs, children) {
@@ -194,6 +200,7 @@
     var savedType = typeField.value;
     var okValues = start.connected ? form.__savedValues : null; // the details known to work
     var connected = isConnected();
+    var opened = same(windows);
     var edit = null;           // the open editor
     var check = "idle";        // idle | checking | on | manual | unreachable | off
     if (windows.length) check = "off";
@@ -438,7 +445,7 @@
     }
 
     function Editor(index, w) {
-      var isNew = index === -1;
+      var isNew = index === -1, was = same([w]);
       var node = section.querySelector("[data-editor]").content.firstElementChild.cloneNode(true);
       var get = function (name) { return node.querySelector('[data-f="' + name + '"]'); };
       var gate = Ease(12), gateKey = null, pending = false;
@@ -500,6 +507,7 @@
       update(true);
       return {
         el: node, index: index, update: update,
+        changed: function () { return same([w]) !== was; },
         focusFirst: function () { (lock.inert ? get("cancel") : get("name")).focus({ preventScroll: true }); },
         // Save was pressed with this still open.
         remind: function () {
@@ -564,6 +572,8 @@
       recheckConnection();
     };
     section.__editor = function () { return edit; };
+    // Whether closing would lose anything, a half-filled window included.
+    section.__changed = function () { return same(windows) !== opened || !!edit && edit.changed(); };
 
     // Enter in a window's field must not submit the downloader form.
     section.addEventListener("keydown", function (e) {
