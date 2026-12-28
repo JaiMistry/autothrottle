@@ -3,13 +3,15 @@ name: E2E
 # The full suite against real Jellyfin, Emby and Plex (one job each),
 # qBittorrent and Transmission. Too heavy for every push, so it runs
 # nightly, on demand from the Actions tab, and on pull requests that
-# change what it tests: dependency updates, chiefly, where it proves the
-# new versions work before they merge.
+# change what it tests, so it all works before it merges.
 #
-# Nightly it also runs against each server's latest release, at the same
-# time, and keeps one issue open while that fails: an upstream release
-# that breaks AutoThrottle is found before users find it. On demand that
-# round is optional, since checking a change only needs the pinned ones.
+# There are two rounds, side by side: each server's oldest supported
+# version (pinned) and its latest release. Nightly, the latest round keeps
+# one issue open while it fails: an upstream release that breaks
+# AutoThrottle is found before users find it. Renovate's pull requests get
+# the pinned round only. They merge themselves, and a bad upstream release
+# shouldn't hold up updates it has nothing to do with. On demand the latest
+# round is optional.
 on:
   workflow_dispatch:
     inputs:
@@ -47,9 +49,9 @@ concurrency:
 
 jobs:
   # One job per media server and round, named for both: "Plex / Pinned".
-  # The latest round is in the matrix only when it runs, nightly or when
-  # asked for, so no other run lists it as skipped. A draft pull request
-  # gets CI only; this runs once it's marked ready.
+  # The latest round is in the matrix only when it runs, so no other run
+  # lists it as skipped. A draft pull request gets CI only; this runs once
+  # it's marked ready.
   e2e:
     if: ${{ !github.event.pull_request.draft }}
     strategy:
@@ -59,7 +61,7 @@ jobs:
           - { id: jellyfin, name: Jellyfin }
           - { id: emby, name: Emby }
           - { id: plex, name: Plex }
-        round: ${{ fromJSON((github.event_name == 'schedule' || inputs.latest) && '["pinned", "latest"]' || '["pinned"]') }}
+        round: ${{ fromJSON((github.event_name == 'schedule' || inputs.latest || (github.event_name == 'pull_request' && github.event.pull_request.user.login != 'renovate[bot]')) && '["pinned", "latest"]' || '["pinned"]') }}
     name: ${{ matrix.server.name }}
     uses: ./.github/workflows/e2e-suite.yml
     with:
