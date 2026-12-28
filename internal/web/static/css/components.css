@@ -1497,7 +1497,7 @@ html[data-theme-mode="dark"] .at-themetoggle-label[data-mode="dark"] { display: 
 
 /* ── Schedule ────────────────────────────────────────────────────── */
 
-.at-sched { border: 0; margin: 0; padding: 0; display: grid; gap: var(--space-6); min-width: 0; }
+.at-sched { border: 0; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-6); min-width: 0; }
 .at-ease, .at-sched-lockwrap { min-width: 0; }
 /* Locked: dimmed, and out of reach by pointer, keyboard and screen reader. */
 .at-sched-lock { display: grid; gap: var(--space-6); min-width: 0; transition: opacity var(--dur-base) var(--ease-standard); }
@@ -1548,7 +1548,7 @@ html[data-theme-mode="dark"] .at-themetoggle-label[data-mode="dark"] { display: 
 .at-sched-next { font-size: var(--text-label); color: var(--text-faint); }
 .at-sched-rates { font-family: var(--font-mono); font-size: var(--text-caption); color: var(--text-dim); }
 
-.at-sched-editor { display: grid; gap: var(--space-6); padding: 14px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-md); min-width: 0; }
+.at-sched-editor { display: flex; flex-direction: column; gap: var(--space-6); padding: 14px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-md); min-width: 0; }
 .at-sched-editor[data-error] { border-color: var(--critical); }
 .at-sched-picker { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; }
 .at-sched-day {
@@ -1574,7 +1574,8 @@ html[data-theme-mode="dark"] .at-themetoggle-label[data-mode="dark"] { display: 
 
 /* Wraps the flag only so the unused one can go. */
 [data-flag] { display: contents; }
-.at-sched-more { display: grid; gap: var(--space-4); margin-top: var(--space-2); }
+.at-sched-more { display: flex; flex-direction: column; gap: var(--space-4); margin-top: var(--space-2); }
+.at-sched-told { display: grid; gap: var(--space-4); }
 .at-sched-steps { display: grid; gap: var(--space-2); }
 .at-sched-steps-lead { font-size: var(--text-caption); color: var(--text); font-weight: var(--weight-semibold); }
 .at-sched-steps ol { margin: 0; padding-left: 20px; display: grid; gap: 3px; list-style: decimal; font-size: var(--text-caption); color: var(--text-dim); text-wrap: pretty; }

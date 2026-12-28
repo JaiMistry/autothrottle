@@ -112,48 +112,56 @@
   document.addEventListener("keydown", function () { byKeyboard = true; }, true);
   document.addEventListener("pointerdown", function () { byKeyboard = false; }, true);
 
+  var EASE = { duration: 280, easing: "cubic-bezier(0.2,0.7,0.3,1)" };
+
   /* A box that eases its own height as what is in it changes, and opens
-     from and folds to nothing, so the fields below glide. gap is the
-     grid's around it, folded away too. */
-  function Ease() {
+     from and folds to nothing, so what is below glides. gap is the one its
+     flex column leaves after it, folded away too: a grid would keep it to
+     the end, and jump. Each move starts from wherever the last had got to. */
+  function Ease(gap) {
     var inner = el("div");
     var outer = el("div", { class: "at-ease", hidden: true }, [inner]);
-    var size = null, anim = null, gap = 12;
-    var timing = { duration: 280, easing: "cubic-bezier(0.2,0.7,0.3,1)" };
+    var size = null, anim = null, folding = false;
+    var shut = { height: 0, marginBottom: -gap + "px", opacity: 0, overflow: "clip" };
+    function open(h) { return { height: h + "px", marginBottom: 0, opacity: 1, overflow: "clip" }; }
     function still() { return calm() || !outer.animate || !outer.isConnected; }
+    function moving() { return !!anim && anim.playState === "running"; }
+    function here() {
+      var s = getComputedStyle(outer);
+      return { height: outer.getBoundingClientRect().height + "px", marginBottom: s.marginBottom, opacity: s.opacity, overflow: "clip" };
+    }
     function run(from, to) {
       if (anim) anim.cancel();
-      anim = outer.animate([from, to], timing);
+      anim = outer.animate([from, to], EASE);
       return anim;
     }
+    outer.__moving = moving;
     if (window.ResizeObserver) new ResizeObserver(function () {
-      if (outer.hidden) return;
+      if (outer.hidden || folding) return;
       var was = size, now = { w: inner.offsetWidth, h: inner.offsetHeight };
       size = now;
       if (!was || was.w !== now.w || was.h === now.h || still()) return;
-      var from = anim && anim.playState === "running" ? outer.getBoundingClientRect().height : was.h;
-      run({ height: from + "px", overflow: "clip" }, { height: now.h + "px", overflow: "clip" });
+      // One inside that is moving already carries this along.
+      if ([].some.call(inner.querySelectorAll(".at-ease"), function (e) { return e.__moving(); })) return;
+      run(moving() ? here() : open(was.h), open(now.h));
     }).observe(inner);
     return {
       el: outer,
       set: function (node, atOnce) {
-        var open = !outer.hidden && !outer.__folding;
         if (node) {
+          var from = outer.hidden ? shut : folding && here();
           inner.replaceChildren(node);
-          outer.__folding = false;
-          if (open) return;
-          outer.hidden = false;
+          outer.hidden = folding = false;
+          if (!from) return;
           size = { w: inner.offsetWidth, h: inner.offsetHeight };
-          if (atOnce || still()) return;
-          run({ height: 0, marginBottom: -gap + "px", opacity: 0, overflow: "clip" }, { height: size.h + "px", marginBottom: 0, opacity: 1, overflow: "clip" });
+          if (!atOnce && !still()) run(from, open(size.h));
           return;
         }
-        if (!open) return;
-        var done = function () { outer.hidden = true; outer.__folding = false; size = null; inner.replaceChildren(); };
+        if (outer.hidden || folding) return;
+        var done = function () { outer.hidden = true; folding = false; size = null; inner.replaceChildren(); };
         if (atOnce || still()) { if (anim) anim.cancel(); done(); return; }
-        outer.__folding = true;
-        run({ height: outer.getBoundingClientRect().height + "px", marginBottom: 0, opacity: 1, overflow: "clip" }, { height: 0, marginBottom: -gap + "px", opacity: 0, overflow: "clip" })
-          .onfinish = function () { if (outer.__folding) done(); };
+        folding = true;
+        run(here(), shut).onfinish = done;
       }
     };
   }
@@ -194,7 +202,7 @@
     if (conflict) check = "on";
     var cleared = false, wasOn = conflict, asked = 0, foldTimer = 0;
 
-    var top = Ease();
+    var top = Ease(12);
     var list = el("div", { class: "at-sched-lock" });
     section.append(top.el, el("div", { class: "at-sched-lockwrap" }, [list]));
 
@@ -262,15 +270,20 @@
       });
       var chevron = svg(11, 2.5, '<path d="M6 9l6 6 6-6"/>');
       chevron.classList.add("at-sched-chevron");
-      var more = el("div", { class: "at-sched-more" });
+      var told = Ease(8); // the steps, and what checking again found
       var actions = el("span", { class: "at-sched-actions" }, [first, second]);
+      var more = el("div", { class: "at-sched-more" }, [told.el, actions]);
       function paint() {
+        var was = actions.offsetHeight;
         first.textContent = !self ? "Turn it off for me" : checking ? "Checking…" : "Check again";
         first.disabled = checking;
         second.textContent = !self ? "I'll do it myself" : open ? "Hide steps" : "Show steps";
         if (self) { second.append(chevron); second.setAttribute("aria-expanded", String(open)); } else second.removeAttribute("aria-expanded");
         chevron.toggleAttribute("data-open", open);
-        more.replaceChildren.apply(more, [open && steps(c, true), self && still && stillOn(c, still), actions].filter(Boolean));
+        var says = [open && steps(c, true), self && still && stillOn(c, still)];
+        told.set(says.some(Boolean) ? el("div", { class: "at-sched-told" }, says) : null);
+        // Narrow, other wording can take the buttons from two rows to one.
+        if (told.el.__moving()) actions.animate([{ marginBottom: was - actions.offsetHeight + "px" }, {}], EASE);
       }
       function recheck() {
         checking = true; still = ""; paint();
@@ -428,7 +441,7 @@
       var isNew = index === -1;
       var node = section.querySelector("[data-editor]").content.firstElementChild.cloneNode(true);
       var get = function (name) { return node.querySelector('[data-f="' + name + '"]'); };
-      var gate = Ease(), gateKey = null, pending = false;
+      var gate = Ease(12), gateKey = null, pending = false;
       node.prepend(gate.el);
       var lock = get("lock"), error = get("error"), save = get("save"), hint = get("endhint");
       ["name", "start", "end"].forEach(function (k) {
