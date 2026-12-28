@@ -123,6 +123,8 @@ html[data-rail="collapsed"] .at-shell .at-rail-foot form { grid-row: 2; grid-col
 .at-brand { color: inherit; text-decoration: none; }
 .at-brand:hover { color: inherit; }
 .at-brand img[width="20"], .at-brand img[width="16"] { border-radius: var(--radius-sm); }
+/* So app.js can glide them as the rail changes. */
+.at-rail .at-nav-item, .at-nav-icon, .at-rail .at-brand img, .at-rail-theme, .at-rail-foot form svg { position: relative; }
 /* Never squeezed, not even for the moment the rail has no room for it. */
 .at-brand img { display: block; flex-shrink: 0; max-width: none; }
 .at-rail-name {
