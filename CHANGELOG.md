@@ -9,15 +9,15 @@ and AutoThrottle adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- Schedules. Give a download client time windows with their own upload and download rates, and choose for each whether streaming still throttles it. The Dashboard shows the window in force and when the next one starts. qBittorrent, Transmission and Deluge each have a scheduler of their own that would undo this, so AutoThrottle checks that it's off and can turn it off for you.
-- "Use alternative speed while throttling" for qBittorrent and Transmission. Throttling then goes through the client's alternative speed, so its own page shows it. Off by default.
-- Before an update changes the database, AutoThrottle now saves a copy of it as `autothrottle-before-upgrade.db` in the data folder. If the update to the database fails, it is undone completely and nothing is lost.
+- Schedules for download clients: time windows with their own rates, with or without throttling while someone's streaming. The client's own scheduler has to be off, and AutoThrottle can turn it off for you.
+- "Use alternative speed while throttling" for qBittorrent and Transmission, off by default.
+- The database is copied to `autothrottle-before-upgrade.db` before an update changes it.
 
 ### Changed
 
-- Saving a download client now always stores it, then tests the connection. If the test fails, the panel stays open and says why.
-- Every button except Log out now has a visible background, Delete is filled red, and pairings set to Throttle on the Mappings tab are yellow like the rest of throttling.
-- The Dashboard's download client and media server lists show two rows and scroll for the rest.
+- Saving a download client now tests its connection, and keeps your settings even if the test fails.
+- Buttons are easier to see, and mappings set to Throttle are yellow.
+- The Dashboard's lists show two rows and scroll for the rest.
 
 ### Fixed
 
