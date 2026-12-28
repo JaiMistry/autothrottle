@@ -30,33 +30,11 @@ var (
 	late  = Window{Name: "Late night", Days: on(time.Friday, time.Saturday), Start: 23 * 60, End: 7 * 60, Throttle: true}
 )
 
-func TestDaysReadAsOnThePage(t *testing.T) {
-	for d, want := range map[Days]string{
-		EveryDay: "Every day", Weekdays: "Weekdays", Weekends: "Weekends", 0: "No days",
-		on(time.Monday, time.Tuesday, time.Wednesday, time.Thursday):              "Mon–Thu",
-		on(time.Monday, time.Wednesday, time.Friday):                              "Mon, Wed, Fri",
-		on(time.Saturday, time.Friday):                                            "Fri, Sat",
-		on(time.Sunday):                                                           "Sun",
-		on(time.Friday, time.Saturday, time.Sunday, time.Monday):                  "Mon, Fri–Sun",
-		on(time.Tuesday, time.Wednesday, time.Friday, time.Saturday, time.Sunday): "Tue, Wed, Fri–Sun",
-	} {
-		if got := d.String(); got != want {
-			t.Errorf("%07b = %q, want %q", d, got, want)
-		}
-	}
-}
-
 func TestTimesReadAsOnThePage(t *testing.T) {
 	for minutes, want := range map[int]string{0: "12:00 AM", 7 * 60: "7:00 AM", 12 * 60: "12:00 PM", 13*60 + 5: "1:05 PM", 1439: "11:59 PM", 1440: "12:00 AM"} {
 		if got := Clock(minutes); got != want {
 			t.Errorf("Clock(%d) = %q, want %q", minutes, got, want)
 		}
-	}
-	if got := night.Hours(); got != "12:00 AM–7:00 AM" {
-		t.Error(got)
-	}
-	if got := late.Hours(); got != "11:00 PM until 7:00 AM the next day" {
-		t.Error(got)
 	}
 }
 

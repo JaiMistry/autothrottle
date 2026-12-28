@@ -15,8 +15,7 @@ type Days uint8
 
 const (
 	EveryDay Days = 1<<7 - 1
-	Weekends Days = 1<<time.Sunday | 1<<time.Saturday
-	Weekdays Days = EveryDay &^ Weekends
+	Weekdays Days = EveryDay &^ (1<<time.Sunday | 1<<time.Saturday)
 )
 
 // Has reports whether the set includes day.
@@ -24,42 +23,6 @@ func (d Days) Has(day time.Weekday) bool { return d&(1<<day) != 0 }
 
 // Week is the days in the order the page shows them.
 var Week = [7]time.Weekday{time.Monday, time.Tuesday, time.Wednesday, time.Thursday, time.Friday, time.Saturday, time.Sunday}
-
-// String names the set the way the page does: "Weekdays", "Mon–Thu",
-// "Mon, Wed, Fri".
-func (d Days) String() string {
-	switch d & EveryDay {
-	case EveryDay:
-		return "Every day"
-	case Weekdays:
-		return "Weekdays"
-	case Weekends:
-		return "Weekends"
-	case 0:
-		return "No days"
-	}
-	var parts []string
-	for i := 0; i < len(Week); i++ {
-		if !d.Has(Week[i]) {
-			continue
-		}
-		last := i
-		for last+1 < len(Week) && d.Has(Week[last+1]) {
-			last++
-		}
-		first, end := Week[i].String()[:3], Week[last].String()[:3]
-		switch last - i {
-		case 0:
-			parts = append(parts, first)
-		case 1:
-			parts = append(parts, first, end)
-		default:
-			parts = append(parts, first+"–"+end)
-		}
-		i = last
-	}
-	return strings.Join(parts, ", ")
-}
 
 const (
 	minutesPerDay  = 24 * 60
@@ -99,15 +62,6 @@ func Clock(minutes int) string {
 		half = "PM"
 	}
 	return fmt.Sprintf("%d:%02d %s", (minutes/60+11)%12+1, minutes%60, half)
-}
-
-// Hours is the window's times: "12:00 AM–7:00 AM", or "11:00 PM until
-// 7:00 AM the next day".
-func (w Window) Hours() string {
-	if w.Overnight() {
-		return Clock(w.Start) + " until " + Clock(w.End) + " the next day"
-	}
-	return Clock(w.Start) + "–" + Clock(w.End)
 }
 
 // at is the moment the clock reads minutes after day's midnight; past 24

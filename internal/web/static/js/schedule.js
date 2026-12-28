@@ -72,7 +72,6 @@
     }
     return "";
   }
-  window.atSchedule = { problem: problem, daysLabel: daysLabel, hours: hours };
 
   /* ── Building blocks ─────────────────────────────────────────── */
   function el(tag, attrs, children) {
