@@ -35,7 +35,7 @@ AutoThrottle slows your download clients while playback is detected on your medi
 - **Pause-aware:** A paused stream stays throttled until a 30-minute timeout.
 - **Local playback exemption:** Streams on your own network can be ignored, so only remote connections count.
 - **Audio exemption:** Music, audiobooks and podcasts can be ignored, since they barely use any bandwidth.
-- **Schedules:** Give a download client different speeds at different times, such as unlimited overnight.
+- **Schedules:** Create custom schedules for greater control over throttling behavior.
 - **Mappings:** Control which media servers throttle which download clients.
 - **Restart/crash-safe:** Rates are reapplied on startup, so nothing stays stuck slow.
 - **Throttle history:** A 7- and 30-day heatmap of when your downloads were held back.
