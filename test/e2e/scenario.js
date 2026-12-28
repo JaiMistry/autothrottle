@@ -205,32 +205,26 @@ function docker(action, container = 'e2e-autothrottle') {
 
 const transmission = {
   sid: '',
-  async limits() {
+  async call(method, args) {
     const auth = 'Basic ' + Buffer.from(`${env.transmission.username}:${env.transmission.password}`).toString('base64');
     for (let attempt = 0; attempt < 2; attempt++) {
       const res = await fetch(env.transmission.base + '/transmission/rpc', {
         method: 'POST', headers: { Authorization: auth, 'X-Transmission-Session-Id': this.sid },
-        body: JSON.stringify({ method: 'session-get', arguments: { fields: ['speed-limit-down', 'speed-limit-down-enabled', 'speed-limit-up'] } }),
+        body: JSON.stringify({ method, arguments: args }),
       });
       if (res.status === 409) { this.sid = res.headers.get('x-transmission-session-id'); continue; }
-      const a = (await res.json()).arguments;
-      return { down: a['speed-limit-down-enabled'] ? a['speed-limit-down'] : 0, up: a['speed-limit-up'] };
+      return (await res.json()).arguments;
     }
     throw new Error('transmission handshake failed');
+  },
+  async limits() {
+    const a = await this.call('session-get', { fields: ['speed-limit-down', 'speed-limit-down-enabled', 'speed-limit-up'] });
+    return { down: a['speed-limit-down-enabled'] ? a['speed-limit-down'] : 0, up: a['speed-limit-up'] };
   },
 };
 
 // Each client's own speed scheduler, and what it is running at right now:
 // alternative limits while its alternative speed is on.
-async function transmissionSession(method, args) {
-  const auth = 'Basic ' + Buffer.from(`${env.transmission.username}:${env.transmission.password}`).toString('base64');
-  await transmission.limits(); // which keeps the session id fresh
-  const res = await fetch(env.transmission.base + '/transmission/rpc', {
-    method: 'POST', headers: { Authorization: auth, 'X-Transmission-Session-Id': transmission.sid },
-    body: JSON.stringify({ method, arguments: args }),
-  });
-  return (await res.json()).arguments;
-}
 const schedulers = {
   // On at every hour, and slowing the client as it is found.
   qBittorrent: {
@@ -245,10 +239,10 @@ const schedulers = {
     },
   },
   Transmission: {
-    turnOn: () => transmissionSession('session-set', { 'alt-speed-time-enabled': true, 'alt-speed-time-begin': 0, 'alt-speed-time-end': 1439, 'alt-speed-time-day': 127, 'alt-speed-down': 10, 'alt-speed-up': 10, 'alt-speed-enabled': true }),
-    turnOff: () => transmissionSession('session-set', { 'alt-speed-time-enabled': false }),
+    turnOn: () => transmission.call('session-set', { 'alt-speed-time-enabled': true, 'alt-speed-time-begin': 0, 'alt-speed-time-end': 1439, 'alt-speed-time-day': 127, 'alt-speed-down': 10, 'alt-speed-up': 10, 'alt-speed-enabled': true }),
+    turnOff: () => transmission.call('session-set', { 'alt-speed-time-enabled': false }),
     async state() {
-      const a = await transmissionSession('session-get', { fields: ['alt-speed-time-enabled', 'alt-speed-enabled', 'alt-speed-down', 'alt-speed-up'] });
+      const a = await transmission.call('session-get', { fields: ['alt-speed-time-enabled', 'alt-speed-enabled', 'alt-speed-down', 'alt-speed-up'] });
       return { on: a['alt-speed-time-enabled'], slow: a['alt-speed-enabled'], alt: a['alt-speed-down'], altUp: a['alt-speed-up'] };
     },
   },
@@ -540,7 +534,7 @@ function explainChromeFailure() {
         await fill('#dl-form [name=password]', 'wrong-password');
         result = await testConnection('#dl-form');
         check(result.state === 'failed' && /the password was rejected/.test(result.text) && !/username/i.test(result.text),
-          `a wrong ${name} password fails, says so, and blocks saving`, JSON.stringify(result));
+          `a wrong ${name} password fails, and says so`, JSON.stringify(result));
         check(await page.$eval('#dl-form [name=password]', (e) => e.classList.contains('at-input--invalid')), 'and outlines the password');
       }
       await fill('#dl-form [name=password]', conf.password);
@@ -1008,8 +1002,6 @@ function explainChromeFailure() {
       const violet = await until('the Dashboard to follow', async () => (/Until \d+:\d\d [AP]M, then Default rates/.test((await dashRow('Deluge')).text) ? true : null), 10000);
       check(!!violet && (await page.$eval('.at-hero', (e) => e.dataset.border)) === 'schedule', 'and the Dashboard follows, without a reload', JSON.stringify(await dashRow('Deluge')));
 
-      await docker('restart');
-      await until('AutoThrottle to be back', async () => ((await fetch(APP + '/health').catch(() => null))?.ok ? true : null), 30000);
       await deluge.unlimit(); // so only AutoThrottle can have put them back
       await docker('restart');
       await until('AutoThrottle to be back', async () => ((await fetch(APP + '/health').catch(() => null))?.ok ? true : null), 30000);
@@ -1196,7 +1188,8 @@ function explainChromeFailure() {
     }
 
     section('Editing');
-    // Only the connection's own fields need a new test; nothing is saved here.
+    // Only a server's own connection fields need a new test, and a client's
+    // address or username its password again; nothing is saved here.
     await navigate('/configuration?tab=connections');
     await openSheet('button[hx-get^="/configuration/media-servers/"][hx-get$="/edit"]');
     const canSave = (form) => page.$eval(`${form} [data-submit]`, (b) => !b.disabled);

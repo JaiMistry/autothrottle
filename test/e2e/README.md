@@ -90,7 +90,8 @@ With `KEEP=1`, the stack is on these ports:
 - A background tab closing its stream and catching up when it comes back
 
 **Editing**
-- Which changes need a new connection test: an address, username or password does, but a name, rates, or the local or audio playback switch doesn't
+- Which changes to a media server need a new connection test: its address does, but a name or the local or audio playback switch doesn't
+- Which changes to a download client ask for its password again: an address or username does, but a name or rates don't
 
 **Everything else**
 - The log, with each throttle and restore and its cause, clearing it, and new events appearing live
