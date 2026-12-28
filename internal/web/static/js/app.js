@@ -38,6 +38,8 @@
 
   // The two layouts put the icons in different places: each glides from its
   // old one on the rail's own timing, which cancels out the rail's motion.
+  // By left and top, not a transform: browsers can paint those a frame
+  // apart from the layout, and the logo would flicker.
   function glideRail(change) {
     var shell = document.querySelector(".at-shell");
     var items = [].slice.call(document.querySelectorAll(
@@ -48,15 +50,15 @@
     var width = shell && shell.getAnimations && shell.getAnimations()[0];
     if (!width) return; // reduced motion
     var timing = { duration: width.effect.getTiming().duration, easing: getComputedStyle(shell).transitionTimingFunction };
-    function glide(el, frame) { el.__glide = el.animate([frame, {}], timing); }
+    function glide(el, from, to) { el.__glide = el.animate([from, to], timing); }
     var rowDy = 0;
     items.map(function (el) { return el.getBoundingClientRect(); }).forEach(function (to, i) {
       var el = items[i], dx = from[i].left - to.left, dy = from[i].top - to.top;
       if (el.matches(".at-nav-item")) { dx = 0; rowDy = dy; }
       else if (el.matches(".at-nav-icon")) dy -= rowDy; // carried by its row
-      glide(el, { transform: "translate(" + dx + "px," + dy + "px)" });
+      glide(el, { left: dx + "px", top: dy + "px" }, { left: 0, top: 0 });
     });
-    document.querySelectorAll(".at-rail .at-nav-label, .at-rail .at-rail-name, .at-rail-toggle").forEach(function (el) { glide(el, { opacity: 0 }); });
+    document.querySelectorAll(".at-rail .at-nav-label, .at-rail .at-rail-name, .at-rail-toggle").forEach(function (el) { glide(el, { opacity: 0 }, { opacity: 1 }); });
   }
 
   /* Release the transition suppression once a frame has been painted. */
