@@ -155,7 +155,7 @@
 </section>{{end}}
 
 {{/* Fixed-width slots, so counting doesn't move the text after them. */}}
-{{define "historytotal"}}<span class="at-hm-slot" style="min-width:{{.HDigits}}ch">{{.TotalH}}</span>hr <span class="at-hm-slot" style="min-width:{{.MDigits}}ch">{{.TotalM}}</span>m{{end}}
+{{define "historytotal"}}<span class="at-hm-slot" style="width:{{.HDigits}}ch">{{.TotalH}}</span>hr <span class="at-hm-slot" style="width:{{.MDigits}}ch">{{.TotalM}}</span>m{{end}}
 
 {{/* Outside the refreshed block, so a refresh swaps them out of band. */}}
 {{define "dashpill"}}
