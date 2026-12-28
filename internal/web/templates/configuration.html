@@ -175,9 +175,10 @@
     {{- if .Hint}}<span class="at-hint">
       <button type="button" class="at-hint-dot" aria-label="{{.HintLabel}}" aria-describedby="{{.HintID}}">?</button>
       {{/* Two elements: the outer one's padding bridges dot and bubble, so
-           the pointer can reach the link without it closing. */}}
+           the pointer can reach the link without it closing. The link
+           would inherit the form's target. */}}
       <span class="at-hint-anchor">
-        <span class="at-hint-bubble" id="{{.HintID}}" role="tooltip">{{.Hint}} <a class="at-hint-link" href="/configuration?tab=mappings">mapped</a> {{.HintTail}}</span>
+        <span class="at-hint-bubble" id="{{.HintID}}" role="tooltip">{{.Hint}} <a class="at-hint-link" href="/configuration?tab=mappings" hx-target="body" hx-swap="innerHTML">mapped</a> {{.HintTail}}</span>
       </span>
     </span>{{end -}}
   </legend>{{end}}
