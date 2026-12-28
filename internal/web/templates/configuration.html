@@ -407,7 +407,7 @@
         <button type="button" class="at-btn" data-testbtn hx-post="/configuration/media-servers/test" hx-include="#ms-form"
                 hx-target="#ms-form-test" hx-swap="innerHTML" hx-disabled-elt="this"><span class="at-btn-idle">Test connection</span><span class="at-btn-busy">Testing…</span></button>
       </div>
-      <div id="ms-form-test"></div>
+      <div id="ms-form-test" class="at-testslot"></div>
     </form>
   </section>
 {{end}}
@@ -537,7 +537,7 @@
         <button type="button" class="at-btn" data-testbtn hx-post="/configuration/downloaders/test" hx-include="#dl-form"
                 hx-target="#dl-form-test" hx-swap="innerHTML" hx-disabled-elt="this"><span class="at-btn-idle">Test connection</span><span class="at-btn-busy">Testing…</span></button>
       </div>
-      <div id="dl-form-test">{{with .SaveTest}}{{template "testresult" .}}{{end}}</div>
+      <div id="dl-form-test" class="at-testslot">{{with .SaveTest}}{{template "testresult" .}}{{end}}</div>
     </form>
   </section>
 {{end}}

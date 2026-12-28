@@ -17,6 +17,7 @@ and AutoThrottle adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Saving a download client now always stores it, then tests the connection. If the test fails, the panel stays open and says why.
 - Every button except Log out now has a visible background, Delete is filled red, and pairings set to Throttle on the Mappings tab are yellow like the rest of throttling.
+- The Dashboard's download client and media server lists show two rows and scroll for the rest.
 
 ### Fixed
 

@@ -564,7 +564,7 @@ html[data-rail="collapsed"] .at-shell .at-rail-foot form { grid-row: 2; grid-col
   flex-wrap: wrap;
   min-width: 0;
 }
-.at-dlrow-reason { grid-area: reason; min-width: 0; font-size: var(--text-caption); color: var(--text-dim); }
+.at-dlrow-reason { grid-area: reason; min-width: 0; font-size: var(--text-caption); color: var(--text-dim); text-wrap: pretty; }
 .at-dlrow-side { grid-area: rates; justify-self: end; display: flex; align-items: center; gap: var(--space-6); }
 
 @container (max-width: 470px) {
@@ -588,7 +588,7 @@ html[data-rail="collapsed"] .at-shell .at-rail-foot form { grid-row: 2; grid-col
 .at-rowname { font-size: var(--text-body); font-weight: var(--weight-semibold); color: var(--text); }
 .at-rowname--muted { color: var(--text-faint); }
 .at-rowtype { font-family: var(--font-mono); font-size: var(--text-label); color: var(--text-faint); }
-.at-dlrow-rates { font-family: var(--font-mono); font-variant-numeric: tabular-nums; font-size: var(--text-caption); color: var(--text-dim); white-space: nowrap; }
+.at-dlrow-rates { display: flex; font-family: var(--font-mono); font-variant-numeric: tabular-nums; font-size: var(--text-caption); color: var(--text-dim); white-space: nowrap; }
 .at-dlrow-wrap[data-state="throttled"] .at-dlrow-rates { color: var(--warn); }
 .at-dlrow-wrap[data-state="unreachable"] .at-dlrow-reason { color: var(--critical); }
 
@@ -733,6 +733,9 @@ html[data-rail="collapsed"] .at-shell .at-rail-foot form { grid-row: 2; grid-col
 }
 /* Sheds the cell padding so the result spans the full row. */
 .at-table td.at-testcell { border-bottom: 0; padding: 0 0 10px; }
+/* No result yet: the slot takes no room, in a table or a form. */
+.at-table td.at-testcell:not(:has(.at-testresult)) { padding: 0; }
+.at-testslot:not(:has(.at-testresult)) { display: none; }
 
 /* The Tailwind reset zeroes the UA's margin: auto that centres a dialog. */
 .at-dialog { border: 0; padding: 0; background: transparent; margin: auto; color: var(--text); width: min(420px, calc(100% - 2 * var(--space-9))); }
@@ -1048,7 +1051,8 @@ html[data-rail="collapsed"] .at-shell .at-rail-foot form { grid-row: 2; grid-col
    column inflates the table to its own width ÷ that percentage (11,000px). */
 .at-table th.at-col-actions { width: 0; white-space: nowrap; }
 
-.at-table-empty { padding: 22px 0; text-align: center; color: var(--text-faint); font-size: var(--text-caption); }
+/* Outranks the cell rule above. */
+.at-table td.at-table-empty { padding: 22px 0; text-align: center; color: var(--text-faint); font-size: var(--text-caption); }
 .at-rowactions { display: inline-flex; gap: var(--space-4); justify-content: flex-end; align-items: center; }
 /* The form must not be the flex item, or its button loses the sizing
    every sibling control has. */

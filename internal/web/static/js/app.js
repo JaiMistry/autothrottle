@@ -187,78 +187,23 @@
      The Dashboard's list cards show two rows and scroll past that. Row
      height varies with wrapping, so the cap is measured, not CSS. */
   function capList(list) {
-    var rows = list.querySelectorAll(":scope > *");
+    var rows = list.children;
     if (rows.length < 3) {
       list.style.maxHeight = "";
       list.style.overflowY = "";
-      delete list.dataset.capFor;
       return;
     }
-
-    // Re-measured only when the shape changes. offsetWidth, not
-    // clientWidth, which shrinks by the scrollbar this cap adds and would
-    // flip the signature forever. Session lines count: playback grows a
-    // row without adding one.
-    var signature = rows.length + ":" + Math.round(list.offsetWidth) +
-      ":" + list.querySelectorAll(".at-session").length;
-    if (list.dataset.capFor === signature && list.style.maxHeight) return;
-
-    // Measure with the cap lifted, or the compressed rows feed the old
-    // answer back in. The signature check keeps this from looping with
-    // the observer (a flickering scrollbar).
-    var prevMax = list.style.maxHeight, prevOverflow = list.style.overflowY;
-    var prevRows = list.style.gridAutoRows, prevAlign = list.style.alignContent;
-    list.style.maxHeight = "";
-    list.style.overflowY = "";
-    // At natural heights: grid-auto-rows: 1fr makes every row report the
-    // tallest, which lands the cap mid-row.
+    // At natural heights, with the scrollbar there: grid-auto-rows: 1fr
+    // stretches every row to the tallest, and a scrollbar can wrap a line.
+    // The cap stays on, so the list keeps its scroll position.
     list.style.gridAutoRows = "min-content";
     list.style.alignContent = "start";
-
-    var heights = [].map.call(rows, function (row) { return row.getBoundingClientRect().height; });
-
-    list.style.gridAutoRows = prevRows;
-    list.style.alignContent = prevAlign;
-
-    if (!heights[0] || !heights[1]) {
-      list.style.maxHeight = prevMax;
-      list.style.overflowY = prevOverflow;
-      return;
-    }
-
-    // The two cards share a row height, so this list may be given more
-    // room than two rows need.
-    var available = list.parentElement ? list.parentElement.clientHeight : 0;
-    var natural = heights.reduce(function (sum, h) { return sum + h; }, 0);
-
-    // Everything fits: no cap, so the rows stretch to fill the card with
-    // no dead band under the last one.
-    if (available > 0 && natural <= available + 1) {
-      list.style.maxHeight = "";
-      list.style.overflowY = "";
-      list.dataset.capFor = signature;
-      return;
-    }
-
-    // Otherwise cap on a row boundary, never slicing a row: at least two
-    // rows, and as many more as the card has room for.
-    var target = Math.max(heights[0] + heights[1], available);
-    var total = 0, shown = 0;
-    for (var i = 0; i < heights.length; i++) {
-      if (shown && total + heights[i] > target) break;
-      total += heights[i];
-      shown++;
-    }
-    if (shown >= rows.length) {
-      list.style.maxHeight = "";
-      list.style.overflowY = "";
-      list.dataset.capFor = signature;
-      return;
-    }
-
-    list.style.maxHeight = Math.ceil(total) + "px";
+    list.style.overflowY = "scroll";
+    var two = rows[1].getBoundingClientRect().bottom - rows[0].getBoundingClientRect().top;
+    list.style.gridAutoRows = "";
+    list.style.alignContent = "";
     list.style.overflowY = "auto";
-    list.dataset.capFor = signature;
+    if (two) list.style.maxHeight = Math.ceil(two) + "px";
   }
 
   var observer = window.ResizeObserver ? new ResizeObserver(function (entries) {
@@ -331,7 +276,7 @@
     for (var j = target.attributes.length - 1; j >= 0; j--) {
       var own = target.attributes[j];
       if (source.hasAttribute(own.name)) continue;
-      if (keepsOwnState && (own.name === "style" || own.name === "data-cap-for")) continue;
+      if (keepsOwnState && own.name === "style") continue;
       target.removeAttribute(own.name);
     }
   }
@@ -627,7 +572,7 @@
     var moved = stored && form.hasAttribute("data-editing") &&
       (!sameOrigin(form.__savedUrl, val("url")) || (form.__savedUser !== undefined && form.__savedUser !== val("username")));
     form.querySelectorAll("[data-keep-hint]").forEach(function (hint) {
-      hint.textContent = moved ? "Enter it again for the new address or username." : "Leave blank to keep the existing value.";
+      hint.hidden = !moved;
     });
     // A downloader is stored either way, and tested as it's saved.
     var ok = form.hasAttribute("data-savetests") ||
