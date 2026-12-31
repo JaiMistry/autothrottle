@@ -30,6 +30,17 @@
 <aside class="at-sheet{{if .Sheet}} open{{end}}" id="sheet" aria-label="Connection details"{{if not .Sheet}} inert{{end}}>
   <div id="sheet-body" class="at-sheet-body">{{if .Sheet}}{{template "sheetbody" .}}{{end}}</div>
 </aside>
+{{/* app.js opens it, and says what would be lost. */}}
+<dialog class="at-dialog" id="discard-dialog" aria-labelledby="discard-title">
+  <div class="at-dialog-panel">
+    <h3 class="at-dialog-title" id="discard-title">Discard changes?</h3>
+    <p class="at-dialog-body"></p>
+    <div class="at-dialog-actions">
+      <button class="at-btn" type="button" data-discard-keep>Keep editing</button>
+      <button class="at-btn at-btn--danger" type="button" data-discard>Discard changes</button>
+    </div>
+  </div>
+</dialog>
 
 {{else if eq $tab "mappings"}}
 {{if and .MediaServers .Downloaders}}
@@ -164,9 +175,10 @@
     {{- if .Hint}}<span class="at-hint">
       <button type="button" class="at-hint-dot" aria-label="{{.HintLabel}}" aria-describedby="{{.HintID}}">?</button>
       {{/* Two elements: the outer one's padding bridges dot and bubble, so
-           the pointer can reach the link without it closing. */}}
+           the pointer can reach the link without it closing. The link
+           would inherit what the form aims at. */}}
       <span class="at-hint-anchor">
-        <span class="at-hint-bubble" id="{{.HintID}}" role="tooltip">{{.Hint}} <a class="at-hint-link" href="/configuration?tab=mappings">mapped</a> {{.HintTail}}</span>
+        <span class="at-hint-bubble" id="{{.HintID}}" role="tooltip">{{.Hint}} <a class="at-hint-link" href="/configuration?tab=mappings" hx-target="body" hx-swap="innerHTML" hx-disabled-elt="this">mapped</a> {{.HintTail}}</span>
       </span>
     </span>{{end -}}
   </legend>{{end}}
@@ -232,7 +244,7 @@
     <p class="at-dialog-body">{{.Body}}</p>
     <div class="at-dialog-actions">
       <button class="at-btn" type="button" onclick="document.getElementById('{{.ID}}').close()">Cancel</button>
-      <form method="post" action="{{.Action}}">
+      <form method="post" action="{{.Action}}" hx-post="{{.Action}}" hx-swap="none" hx-disabled-elt="find button">
         <input type="hidden" name="csrf_token" value="{{.CSRF}}">
         <button class="at-btn at-btn--danger" type="submit">Delete</button>
       </form>
@@ -242,6 +254,7 @@
 
 {{/* One block, so a save can swap it out of band as the drawer shuts. */}}
 {{define "connections"}}{{$csrf := .CSRFToken}}
+{{if and .OOB .Toast}}<div id="toasts" hx-swap-oob="innerHTML">{{template "toast" .Toast}}</div>{{end}}
 <div id="connections" class="at-connections"{{if .OOB}} hx-swap-oob="true"{{end}}>
   <section class="at-card">
     <header class="at-card-head"><h2 class="at-card-title">Media servers<span class="at-card-count">{{len .MediaServers}}</span></h2></header>

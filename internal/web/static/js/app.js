@@ -119,8 +119,11 @@
   document.addEventListener("keydown", function (e) {
     if (e.key !== "Escape") return;
     setDrawer(false);
-    // A delete confirmation over the drawer takes the first Esc itself.
-    if (!document.querySelector("dialog[open]")) setSheet(false);
+    // A dialog over the drawer takes the first Esc itself.
+    if (document.querySelector("dialog[open]")) return;
+    // Or the same Esc would close the question it opens.
+    if (sheetChanged()) e.preventDefault();
+    leaveSheet(closeSheet);
   });
 
   /* ── Connections drawer ──────────────────────────────────────────
@@ -134,6 +137,7 @@
     sheet.inert = !open;
     var scrim = document.querySelector(".at-sheet-scrim");
     if (scrim) scrim.classList.toggle("open", open);
+    keepEditing();
     if (open) {
       sheet.scrollTop = 0;
       var first = sheet.querySelector("input:not([type=hidden]), select");
@@ -145,10 +149,64 @@
   document.addEventListener("click", function (e) {
     var opener = e.target.closest("[data-sheet-open]");
     if (opener) sheetReturn = opener;
-    if (e.target.closest("[data-sheet-close]")) setSheet(false);
+    if (e.target.closest("[data-sheet-close]")) leaveSheet(closeSheet);
   });
+  function closeSheet() { setSheet(false); }
+
+  /* ── Unsaved changes ─────────────────────────────────────────────
+     Leaving the drawer asks first when Save would store something else
+     than when it opened. */
+  // Once every other script has set the new form up.
+  function noteOpened() {
+    setTimeout(function () {
+      var form = document.querySelector("#sheet form[data-require]");
+      if (form && form.__opened === undefined) form.__opened = window.atStoredValues(form);
+    });
+  }
+  document.addEventListener("DOMContentLoaded", noteOpened);
+  function openForm() { return document.querySelector("#sheet.open form[data-require]"); }
+  function sheetChanged() {
+    var form = openForm();
+    if (!form || form.__opened === undefined) return false;
+    var section = form.querySelector("[data-schedule]");
+    return window.atStoredValues(form) !== form.__opened || !!(section && section.__changed && section.__changed());
+  }
+
+  var leaving = null; // what to do once the changes are given up
+  function leaveSheet(go) {
+    var dialog = document.getElementById("discard-dialog");
+    if (!dialog || !sheetChanged()) { go(); return; }
+    var form = openForm();
+    dialog.querySelector(".at-dialog-body").textContent = form.hasAttribute("data-editing")
+      ? "Your changes to " + form.elements.name.defaultValue + " haven't been saved."
+      : "What you entered hasn't been saved.";
+    leaving = go;
+    dialog.showModal();
+  }
+  function keepEditing() {
+    var dialog = document.getElementById("discard-dialog");
+    if (dialog && dialog.open) dialog.close();
+  }
+  document.addEventListener("click", function (e) {
+    if (e.target.closest("[data-discard-keep]")) { keepEditing(); return; }
+    if (!e.target.closest("[data-discard]")) return;
+    delete openForm().__opened;
+    keepEditing();
+    leaving();
+  });
+  // A link, or another entry's Edit, leaves the form too. Caught before
+  // htmx sees the click, and clicked again once that's settled.
+  document.addEventListener("click", function (e) {
+    var link = e.target.closest("a[href], [data-sheet-open]");
+    if (!link || link.target === "_blank" || e.ctrlKey || e.metaKey || e.shiftKey || !sheetChanged()) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    leaveSheet(function () { link.click(); });
+  }, true);
   document.body.addEventListener("htmx:afterSwap", function (e) {
     if (!e.detail.target || e.detail.target.id !== "sheet-body") return;
+    noteOpened();
+    keepEditing();
     var sheet = document.getElementById("sheet");
     var result = sheet.querySelector("#dl-form-test .at-testresult");
     // A save whose test failed: the form comes back as saved, still open.
@@ -190,7 +248,29 @@
       if (over > 0) anchor.style.left = (-6 - Math.ceil(over)) + "px";
     });
   });
-  document.body.addEventListener("at-sheet-close", function () { setSheet(false); });
+  document.body.addEventListener("at-sheet-close", function () {
+    var dialog = document.querySelector("#sheet dialog[open]"); // Delete's
+    if (dialog) dialog.close();
+    setSheet(false);
+  });
+
+  /* ── Toast ───────────────────────────────────────────────────────
+     The server's markup, out of band. It leaves by itself, and stays
+     while the pointer rests on it. */
+  document.body.addEventListener("htmx:oobAfterSwap", function (e) {
+    var toast = e.detail.target && e.detail.target.id === "toasts" && e.detail.target.querySelector(".at-toast");
+    if (!toast) return;
+    var timer;
+    function wait() {
+      timer = setTimeout(function () {
+        toast.classList.add("leaving");
+        setTimeout(function () { toast.remove(); }, 200);
+      }, 4500);
+    }
+    toast.addEventListener("mouseenter", function () { clearTimeout(timer); });
+    toast.addEventListener("mouseleave", wait);
+    wait();
+  });
 
   /* ── Status dots ────────────────────────────────────────────────
      One fixed hover card for every dot, so a table's horizontal scroll
@@ -689,6 +769,27 @@
     return pairs.join("&");
   }
   window.atFormValues = formValues; // schedule.js goes by the same ones
+
+  /* What Save would store, for the unsaved changes check: a stray space, a
+     rate of 0 left blank or a change put back isn't one. */
+  function storedValues(form) {
+    var pairs = [];
+    new FormData(form).forEach(function (value, name) {
+      // The time windows answer for themselves (schedule.js).
+      if (name === "csrf_token" || name === "windows") return;
+      var input = form.elements[name];
+      if (CREDENTIAL_FIELDS.indexOf(name) !== -1) {
+        if (value === "") return; // keeps the saved one
+      } else if (input.type === "number") {
+        value = input.validity.badInput ? "not a number" : String(Number(value));
+      } else {
+        value = value.trim();
+      }
+      pairs.push(name + "=" + value);
+    });
+    return pairs.join("\n");
+  }
+  window.atStoredValues = storedValues;
 
   // A new entry is named after its type until someone types a name.
   document.addEventListener("change", function (e) {

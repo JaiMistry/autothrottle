@@ -143,6 +143,7 @@ type configPageData struct {
 	FormError         string
 	Sheet             string // drawer contents: "server", "downloader", or "" when shut
 	OOB               bool   // render the Connections tables for an out-of-band swap
+	Toast             string // what just changed, said at the bottom of the page
 	Schedule          schedulePanel
 	SaveTest          *testResultView // a save's connection test, when it failed
 }
@@ -343,24 +344,39 @@ func (s *Server) connectionStatus(w http.ResponseWriter, r *http.Request) {
 	s.renderFragment(w, "configuration", "connectionstatus", data)
 }
 
-// savedConnection answers a successful save. From the drawer, the tables
-// are swapped out of band and the drawer told to close; a plain post is
-// redirected.
-func (s *Server) savedConnection(w http.ResponseWriter, r *http.Request) {
+// connectionChanged answers a save or delete that worked. From the drawer,
+// the tables are swapped out of band, the drawer told to close and toast
+// shown; a plain post is redirected.
+func (s *Server) connectionChanged(w http.ResponseWriter, r *http.Request, toast string) {
 	if r.Header.Get("HX-Request") != "true" {
 		http.Redirect(w, r, "/configuration?tab=connections", http.StatusSeeOther)
 		return
 	}
 	data, err := s.buildConfigPageData(r, "connections")
 	if err != nil {
-		slog.Error("rebuilding connections after save", "error", err)
+		slog.Error("rebuilding connections after a change", "error", err)
 		http.Error(w, "internal error", http.StatusInternalServerError)
 		return
 	}
-	data.OOB = true
+	data.OOB, data.Toast = true, toast
 	w.Header().Set("HX-Trigger", "at-sheet-close")
 	w.Header().Set("HX-Reswap", "none")
 	s.renderFragment(w, "configuration", "connections", data)
+}
+
+func savedToast(name string, added bool) string {
+	if added {
+		return name + " added"
+	}
+	return name + " saved"
+}
+
+// deletedToast is empty for an entry that was already gone.
+func deletedToast(name string) string {
+	if name == "" {
+		return ""
+	}
+	return name + " deleted"
 }
 
 // parseRate reads a rate field in KB/s. Blank is 0, unlimited; anything
@@ -484,7 +500,7 @@ func (s *Server) saveMediaServer(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.applyConfigChange(true)
-	s.savedConnection(w, r)
+	s.connectionChanged(w, r, savedToast(name, id == 0))
 }
 
 func (s *Server) deleteMediaServer(w http.ResponseWriter, r *http.Request) {
@@ -493,13 +509,14 @@ func (s *Server) deleteMediaServer(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "bad id", http.StatusBadRequest)
 		return
 	}
+	ms, _ := s.db.GetMediaServer(id) // for its name
 	if err := s.db.DeleteMediaServer(id); err != nil {
 		slog.Error("deleting media server", "error", err)
 		http.Error(w, "internal error", http.StatusInternalServerError)
 		return
 	}
 	s.applyConfigChange(true)
-	http.Redirect(w, r, "/configuration?tab=connections", http.StatusSeeOther)
+	s.connectionChanged(w, r, deletedToast(ms.Name))
 }
 
 // storedMediaServerCredential returns the saved credential of the server
@@ -771,7 +788,7 @@ func (s *Server) saveDownloader(w http.ResponseWriter, r *http.Request) {
 	}
 	if r.Header.Get("HX-Request") != "true" {
 		s.applyConfigChange(false)
-		s.savedConnection(w, r)
+		s.connectionChanged(w, r, savedToast(name, id == 0))
 		return
 	}
 
@@ -786,7 +803,7 @@ func (s *Server) saveDownloader(w http.ResponseWriter, r *http.Request) {
 	})
 	s.applyConfigChange(false)
 	if result.OK {
-		s.savedConnection(w, r)
+		s.connectionChanged(w, r, savedToast(name, id == 0))
 		return
 	}
 	s.savedUnreachable(w, r, savedID, result)
@@ -816,13 +833,14 @@ func (s *Server) deleteDownloader(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "bad id", http.StatusBadRequest)
 		return
 	}
+	dl, _ := s.db.GetDownloader(id) // for its name
 	if err := s.db.DeleteDownloader(id); err != nil {
 		slog.Error("deleting downloader", "error", err)
 		http.Error(w, "internal error", http.StatusInternalServerError)
 		return
 	}
 	s.applyConfigChange(false)
-	http.Redirect(w, r, "/configuration?tab=connections", http.StatusSeeOther)
+	s.connectionChanged(w, r, deletedToast(dl.Name))
 }
 
 func (s *Server) testDownloaderForm(w http.ResponseWriter, r *http.Request) {
