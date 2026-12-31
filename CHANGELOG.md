@@ -27,6 +27,7 @@ and AutoThrottle adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The Logs page now warns when Jellyfin sees several devices at one address, and says how to fix it.
 - The sidebar, and the total above Throttle History, no longer jump as they animate.
 - The Logs page now says when default rates came back because throttling was disabled.
+- The banner now says which day throttling was disabled, not only the time.
 
 ## [1.2.2] - 2026-12-21
 

@@ -115,3 +115,28 @@ func TestNextAt(t *testing.T) {
 		}
 	}
 }
+
+func TestSinceText(t *testing.T) {
+	at := func(s string) time.Time {
+		v, err := time.ParseInLocation("2006-01-02 15:04", s, time.Local)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+	since := at("2026-12-28 22:31") // a Monday
+	for now, want := range map[string]string{
+		"2026-12-28 23:59": "10:31 PM",
+		"2026-12-29 00:00": "yesterday at 10:31 PM",
+		"2026-12-29 23:00": "yesterday at 10:31 PM",
+		"2026-12-31 09:00": "Monday at 10:31 PM",
+		"2027-01-03 09:00": "Monday at 10:31 PM",
+		"2027-01-04 09:00": "December 28 at 10:31 PM", // a Monday again
+		"2027-12-28 22:00": "December 28 at 10:31 PM",
+		"2027-12-28 23:00": "December 28, 2026 at 10:31 PM",
+	} {
+		if got := sinceText(since, at(now)); got != want {
+			t.Errorf("on %s: %q, want %q", now, got, want)
+		}
+	}
+}

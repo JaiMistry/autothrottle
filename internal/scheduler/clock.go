@@ -32,8 +32,8 @@ func (s *Scheduler) RunClock(ctx context.Context) {
 		now := s.now()
 		if today := now.YearDay(); today != day {
 			day = today
-			if !s.PausedUntil().IsZero() {
-				live.Notify(s.notify, live.Dashboard) // its "tomorrow" is today now
+			if s.Paused() {
+				live.Notify(s.notify, live.Dashboard) // the banner names days
 			}
 		}
 		wait := clockCheck

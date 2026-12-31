@@ -619,7 +619,29 @@ func (s *Server) pausedSince() string {
 	if !ok {
 		return ""
 	}
-	return clockTime(since)
+	return sinceText(since, time.Now())
+}
+
+// sinceText is a moment in the past, with its day unless that is today:
+// "2:06 PM", "yesterday at 2:06 PM", "Monday at 2:06 PM" within the week,
+// "December 21 at 2:06 PM" before that, and with its year once a year ago.
+func sinceText(t, now time.Time) string {
+	t, now = t.In(time.Local), now.In(time.Local)
+	daysAgo := func(n int) bool {
+		y, m, d := now.AddDate(0, 0, -n).Date()
+		return !t.Before(time.Date(y, m, d, 0, 0, 0, 0, time.Local))
+	}
+	switch {
+	case daysAgo(0):
+		return clockTime(t)
+	case daysAgo(1):
+		return "yesterday at " + clockTime(t)
+	case daysAgo(6):
+		return t.Format("Monday") + " at " + clockTime(t)
+	case !t.After(now.AddDate(-1, 0, 0)):
+		return t.Format("January 2, 2006") + " at " + clockTime(t)
+	}
+	return t.Format("January 2") + " at " + clockTime(t)
 }
 
 // pausedBanner serves the banner on its own, so every page follows the

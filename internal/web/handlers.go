@@ -20,7 +20,7 @@ type pageData struct {
 	Version       string
 	Next          string // where signing in returns to, if not the Dashboard
 	Paused        bool   // shows the "Throttling disabled" banner
-	PausedSince   string // e.g. "2:06 PM", server time
+	PausedSince   string // e.g. "Monday at 2:06 PM", server time
 	PausedUntil   string // e.g. "7:00 AM tomorrow", "" when it has no end
 	PausedUntilAt string // the same as the time field takes it, "07:00"
 	UTCOffset     int    // the server's, in minutes, for that field
