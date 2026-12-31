@@ -59,7 +59,7 @@ func (s *Scheduler) RunClock(ctx context.Context) {
 // resumeIfDue turns throttling back on once the time set for it has come,
 // and reports whether it did.
 func (s *Scheduler) resumeIfDue(now time.Time) bool {
-	return s.setPaused(false, "throttling turned back on, at the time set for it", func() bool {
+	return s.setPaused(false, "throttling turned back on at "+now.In(time.Local).Format("3:04 PM"), func() bool {
 		return s.paused && !s.pausedUntil.IsZero() && !now.Before(s.pausedUntil)
 	})
 }

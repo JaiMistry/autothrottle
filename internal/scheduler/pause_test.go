@@ -43,7 +43,7 @@ func TestThrottlingTurnsItselfBackOn(t *testing.T) {
 		"throttling disabled",
 		"restored default rate for qbit (throttling is disabled)",
 		"throttling turns back on at 4:30 PM",
-		"throttling turned back on, at the time set for it",
+		"throttling turned back on at 4:30 PM",
 		"throttled qbit because Plex is playing")
 }
 
@@ -195,7 +195,7 @@ func TestAnEndTimeInsideAWindowIsLogged(t *testing.T) {
 	w.wantLogs("restored default rate for qbit (nothing mapped is playing)",
 		"throttling disabled",
 		"throttling turns back on at 10:00 AM",
-		"throttling turned back on, at the time set for it",
+		"throttling turned back on at 10:00 AM",
 		"[Work hours] applied Work hours to qbit: ↑ 50 / ↓ 4,000 KB/s until 5:00 PM")
 }
 
