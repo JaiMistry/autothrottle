@@ -58,10 +58,19 @@ With `KEEP=1`, the stack is on these ports:
 - The playback position and session timer advancing
 - A paused session keeping the throttle on, with its timecode standing still
 - Disabling throttling from the Dashboard and resuming from the banner, on any page, without nesting a second page
+- Setting an end time on the banner, and throttling turning itself back on when it comes, on every download client
 - Default rates coming back at once when a film stops
 - Local playback being ignored when that option is on
 - On Jellyfin and Emby, a viewer outside the server's own local networks still throttling with that option on
 - Audio-only playback, a track and on Jellyfin and Emby an audiobook, throttling while it counts, releasing when it stops, and being ignored once that option is on
+
+**Schedules** (with Jellyfin only, since nothing here depends on the media server)
+- Finding each download client's own scheduler on, keeping new windows locked until it's off, and turning it off from the panel or by hand
+- A window's rates reaching all three clients as it starts, lasting through a restart, and going back to Default as it ends
+- A "Don't throttle" window leaving rates alone during playback, with the Dashboard saying why
+- A client's scheduler turned back on: noticed within a minute, shown on the Dashboard, and fixed from the panel
+- Adding, editing and removing windows, with overlaps refused
+- Alternative speed on qBittorrent and Transmission while throttled, and off after
 
 **Between episodes**
 - An episode stopped partway releasing at once
@@ -82,7 +91,8 @@ With `KEEP=1`, the stack is on these ports:
 - A background tab closing its stream and catching up when it comes back
 
 **Editing**
-- Which changes need a new connection test: an address, username or password does, but a name, rates, or the local or audio playback switch doesn't
+- Which changes to a media server need a new connection test: its address does, but a name or the local or audio playback switch doesn't
+- Which changes to a download client ask for its password again: an address or username does, but a name or rates don't
 
 **Everything else**
 - The log, with each throttle and restore and its cause, clearing it, and new events appearing live

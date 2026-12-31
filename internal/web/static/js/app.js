@@ -61,6 +61,41 @@
     document.querySelectorAll(".at-rail .at-nav-label, .at-rail .at-rail-name, .at-rail-toggle").forEach(function (el) { glide(el, { opacity: 0 }, { opacity: 1 }); });
   }
 
+  /* ── The banner's end time ──────────────────────────────────────
+     The time is the server's, wherever the browser is. */
+  function minutesUntil(form, time) {
+    var now = Math.floor(Date.now() / 60000) + Number(form.dataset.utcOffset);
+    var left = (Number(time.slice(0, 2)) * 60 + Number(time.slice(3, 5)) - now % 1440 + 1440) % 1440;
+    return left || 1440; // this very minute is tomorrow's
+  }
+  function showUntil(form) {
+    var time = form.elements.until.value, left = time && minutesUntil(form, time);
+    form.querySelector(".at-paused-in").textContent = !left ? "" :
+      "in " + (left < 60 ? left + " min" : Math.floor(left / 60) + "hr " + left % 60 + "m");
+  }
+  function editUntil(banner, on) {
+    var form = banner.querySelector(".at-paused-editor");
+    banner.toggleAttribute("data-editing", on);
+    if (!on) { form.reset(); banner.querySelector("[data-pause-edit]").focus(); return; }
+    if (!form.elements.until.value) {
+      // An hour from now, on the next 5 minutes.
+      var at = Math.ceil((Math.floor(Date.now() / 60000) + Number(form.dataset.utcOffset) + 60) / 5) * 5 % 1440;
+      form.elements.until.value = String(Math.floor(at / 60)).padStart(2, "0") + ":" + String(at % 60).padStart(2, "0");
+    }
+    showUntil(form);
+    form.elements.until.focus();
+  }
+  document.addEventListener("click", function (e) {
+    var button = e.target.closest("[data-pause-edit], [data-pause-cancel]");
+    if (button) editUntil(button.closest(".at-paused"), button.hasAttribute("data-pause-edit"));
+  });
+  document.addEventListener("input", function (e) {
+    if (e.target.matches(".at-paused-editor input")) showUntil(e.target.form);
+  });
+  document.addEventListener("keydown", function (e) {
+    if (e.key === "Escape" && e.target.closest && e.target.closest(".at-paused-editor")) editUntil(e.target.closest(".at-paused"), false);
+  });
+
   /* Release the transition suppression once a frame has been painted. */
   requestAnimationFrame(function () {
     requestAnimationFrame(function () { root.classList.remove("at-boot"); });
@@ -113,7 +148,47 @@
     if (e.target.closest("[data-sheet-close]")) setSheet(false);
   });
   document.body.addEventListener("htmx:afterSwap", function (e) {
-    if (e.detail.target && e.detail.target.id === "sheet-body") setSheet(true);
+    if (!e.detail.target || e.detail.target.id !== "sheet-body") return;
+    var sheet = document.getElementById("sheet");
+    var result = sheet.querySelector("#dl-form-test .at-testresult");
+    // A save whose test failed: the form comes back as saved, still open.
+    if (sheet.classList.contains("open") && result) {
+      showResult(result);
+      var save = sheet.querySelector("[data-submit]");
+      if (save) save.focus({ preventScroll: true });
+      return;
+    }
+    setSheet(true);
+  });
+  function showResult(box) {
+    var still = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    box.scrollIntoView({ block: "nearest", behavior: still ? "auto" : "smooth" });
+  }
+  // A save refused before its test ran leaves no "Testing…" behind.
+  document.body.addEventListener("htmx:afterSwap", function (e) {
+    if (!e.detail.target || e.detail.target.id !== "sheet-error") return;
+    var testing = document.querySelector('#dl-form-test .at-testresult[data-state="testing"]');
+    if (testing) testing.remove();
+    e.detail.target.scrollIntoView({ block: "nearest" });
+  });
+  // A test's answer lands under the buttons, which may be below the fold.
+  document.body.addEventListener("htmx:afterSwap", function (e) {
+    var box = e.detail.target && /-form-test$/.test(e.detail.target.id) && e.detail.target.firstElementChild;
+    if (box) showResult(box);
+  });
+
+  // A hint near the panel's right edge is nudged left to fit inside it.
+  ["mouseover", "focusin"].forEach(function (type) {
+    document.addEventListener(type, function (e) {
+      var hint = e.target.closest && e.target.closest(".at-ratepair-legend .at-hint");
+      if (!hint || hint.contains(e.relatedTarget)) return;
+      var anchor = hint.querySelector(".at-hint-anchor");
+      anchor.style.left = "";
+      var box = hint.closest(".at-sheet") || document.documentElement;
+      var edge = box.getBoundingClientRect().left + box.clientLeft + box.clientWidth;
+      var over = anchor.getBoundingClientRect().right - (edge - 12);
+      if (over > 0) anchor.style.left = (-6 - Math.ceil(over)) + "px";
+    });
   });
   document.body.addEventListener("at-sheet-close", function () { setSheet(false); });
 
@@ -159,7 +234,7 @@
       var el = fresh.id && document.getElementById(fresh.id);
       if (!el) return;
       if (fresh.classList.contains("at-st")) {
-        ["data-tone", "data-label", "data-detail", "aria-label"].forEach(function (a) {
+        ["data-tone", "data-caution", "data-label", "data-detail", "aria-label"].forEach(function (a) {
           if (el.getAttribute(a) !== fresh.getAttribute(a)) el.setAttribute(a, fresh.getAttribute(a));
         });
         var tip = document.querySelector(".at-st-tip.on");
@@ -174,78 +249,23 @@
      The Dashboard's list cards show two rows and scroll past that. Row
      height varies with wrapping, so the cap is measured, not CSS. */
   function capList(list) {
-    var rows = list.querySelectorAll(":scope > *");
+    var rows = list.children;
     if (rows.length < 3) {
       list.style.maxHeight = "";
       list.style.overflowY = "";
-      delete list.dataset.capFor;
       return;
     }
-
-    // Re-measured only when the shape changes. offsetWidth, not
-    // clientWidth, which shrinks by the scrollbar this cap adds and would
-    // flip the signature forever. Session lines count: playback grows a
-    // row without adding one.
-    var signature = rows.length + ":" + Math.round(list.offsetWidth) +
-      ":" + list.querySelectorAll(".at-session").length;
-    if (list.dataset.capFor === signature && list.style.maxHeight) return;
-
-    // Measure with the cap lifted, or the compressed rows feed the old
-    // answer back in. The signature check keeps this from looping with
-    // the observer (a flickering scrollbar).
-    var prevMax = list.style.maxHeight, prevOverflow = list.style.overflowY;
-    var prevRows = list.style.gridAutoRows, prevAlign = list.style.alignContent;
-    list.style.maxHeight = "";
-    list.style.overflowY = "";
-    // At natural heights: grid-auto-rows: 1fr makes every row report the
-    // tallest, which lands the cap mid-row.
+    // At natural heights, with the scrollbar there: grid-auto-rows: 1fr
+    // stretches every row to the tallest, and a scrollbar can wrap a line.
+    // The cap stays on, so the list keeps its scroll position.
     list.style.gridAutoRows = "min-content";
     list.style.alignContent = "start";
-
-    var heights = [].map.call(rows, function (row) { return row.getBoundingClientRect().height; });
-
-    list.style.gridAutoRows = prevRows;
-    list.style.alignContent = prevAlign;
-
-    if (!heights[0] || !heights[1]) {
-      list.style.maxHeight = prevMax;
-      list.style.overflowY = prevOverflow;
-      return;
-    }
-
-    // The two cards share a row height, so this list may be given more
-    // room than two rows need.
-    var available = list.parentElement ? list.parentElement.clientHeight : 0;
-    var natural = heights.reduce(function (sum, h) { return sum + h; }, 0);
-
-    // Everything fits: no cap, so the rows stretch to fill the card with
-    // no dead band under the last one.
-    if (available > 0 && natural <= available + 1) {
-      list.style.maxHeight = "";
-      list.style.overflowY = "";
-      list.dataset.capFor = signature;
-      return;
-    }
-
-    // Otherwise cap on a row boundary, never slicing a row: at least two
-    // rows, and as many more as the card has room for.
-    var target = Math.max(heights[0] + heights[1], available);
-    var total = 0, shown = 0;
-    for (var i = 0; i < heights.length; i++) {
-      if (shown && total + heights[i] > target) break;
-      total += heights[i];
-      shown++;
-    }
-    if (shown >= rows.length) {
-      list.style.maxHeight = "";
-      list.style.overflowY = "";
-      list.dataset.capFor = signature;
-      return;
-    }
-
-    list.style.maxHeight = Math.ceil(total) + "px";
+    list.style.overflowY = "scroll";
+    var two = rows[1].getBoundingClientRect().bottom - rows[0].getBoundingClientRect().top;
+    list.style.gridAutoRows = "";
+    list.style.alignContent = "";
     list.style.overflowY = "auto";
-    list.dataset.capFor = signature;
+    if (two) list.style.maxHeight = Math.ceil(two) + "px";
   }
 
   var observer = window.ResizeObserver ? new ResizeObserver(function (entries) {
@@ -318,7 +338,7 @@
     for (var j = target.attributes.length - 1; j >= 0; j--) {
       var own = target.attributes[j];
       if (source.hasAttribute(own.name)) continue;
-      if (keepsOwnState && (own.name === "style" || own.name === "data-cap-for")) continue;
+      if (keepsOwnState && own.name === "style") continue;
       target.removeAttribute(own.name);
     }
   }
@@ -403,6 +423,12 @@
     if (e.detail.xhr && e.detail.xhr.status === 422) {
       e.detail.shouldSwap = true;
       e.detail.isError = false;
+      return;
+    }
+    // A refresh would take the banner's time field away mid-edit. Once
+    // throttling is back on there is nothing left to edit.
+    if (e.detail.target && e.detail.target.id === "paused-banner" && e.detail.target.querySelector("[data-editing]") && /class="at-paused"/.test(body)) {
+      e.detail.shouldSwap = false;
       return;
     }
     if (mergeLiveBlock(e)) {
@@ -614,9 +640,11 @@
     var moved = stored && form.hasAttribute("data-editing") &&
       (!sameOrigin(form.__savedUrl, val("url")) || (form.__savedUser !== undefined && form.__savedUser !== val("username")));
     form.querySelectorAll("[data-keep-hint]").forEach(function (hint) {
-      hint.textContent = moved ? "Enter it again for the new address or username." : "Leave blank to keep the existing value.";
+      hint.hidden = !moved;
     });
-    var ok = !!form.querySelector('.at-testresult[data-state="connected"]') ||
+    // A downloader is stored either way, and tested as it's saved.
+    var ok = form.hasAttribute("data-savetests") ||
+      !!form.querySelector('.at-testresult[data-state="connected"]') ||
       (form.hasAttribute("data-editing") && formValues(form) === form.__savedValues);
     require.split(",").forEach(function (need) {
       if (need === "credential") {
@@ -660,6 +688,7 @@
     });
     return pairs.join("&");
   }
+  window.atFormValues = formValues; // schedule.js goes by the same ones
 
   // A new entry is named after its type until someone types a name.
   document.addEventListener("change", function (e) {
@@ -852,6 +881,7 @@
   // nothing in on a transport failure or a non-2xx.
   function testRequestFailed(e, why) {
     var elt = e.detail && e.detail.elt;
+    if (elt && elt.matches("form[data-savetests]")) elt = elt.querySelector("[data-testbtn]");
     if (!elt || !elt.matches("[data-testbtn]")) return;
     var sel = elt.getAttribute("hx-target");
     var box = sel && document.querySelector(sel);
@@ -881,6 +911,12 @@
     var path = (e.detail.requestConfig && e.detail.requestConfig.path) || "";
     if (elt.closest("[data-testtarget], form") && /\/test$/.test(path)) {
       showTesting(elt);
+      return;
+    }
+    // Saving a downloader tests it too.
+    if (elt.matches("form[data-savetests]") && path === elt.getAttribute("hx-post")) {
+      document.getElementById("sheet-error").replaceChildren();
+      showTesting(elt.querySelector("[data-testbtn]"));
       return;
     }
     // Likewise the update check, which waits on GitHub.

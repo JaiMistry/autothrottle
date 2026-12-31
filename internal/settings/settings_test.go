@@ -92,3 +92,27 @@ func TestPauseSwitchOnAFailedDatabase(t *testing.T) {
 		t.Error("pausing on a closed database succeeded")
 	}
 }
+
+// An earlier release doesn't know end times, so it leaves one behind when
+// it disables throttling anew.
+func TestPausedUntil(t *testing.T) {
+	s := openStore(t)
+	if err := s.SetPaused(true); err != nil {
+		t.Fatal(err)
+	}
+	until := time.Now().Add(time.Hour).Truncate(time.Second)
+	if err := s.SetPausedUntil(until); err != nil {
+		t.Fatal(err)
+	}
+	if got := New(s.db).PausedUntil(); !got.Equal(until) {
+		t.Errorf("until %v, want %v", got, until)
+	}
+	_ = s.db.SetSetting(keyPausedSince, until.Add(time.Hour).UTC().Format(time.RFC3339))
+	if got := s.PausedUntil(); !got.IsZero() {
+		t.Errorf("an end from before it was disabled counts: %v", got)
+	}
+	_ = s.SetPaused(false)
+	if got := s.PausedUntil(); !got.IsZero() {
+		t.Errorf("an end while throttling is on: %v", got)
+	}
+}

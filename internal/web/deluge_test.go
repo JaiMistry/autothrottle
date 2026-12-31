@@ -100,7 +100,7 @@ func TestAddressExampleFollowsTheType(t *testing.T) {
 		expectBody(t, rec, `data-placeholder="http://192.168.1.20:`+port+`"`)
 	}
 
-	id, err := app.db.CreateDownloader(db.Downloader{Name: "Transmission", Type: "transmission", URL: "http://tr.lan:9091", Enabled: true})
+	id, err := app.db.SaveDownloader(db.Downloader{Name: "Transmission", Type: "transmission", URL: "http://tr.lan:9091", Enabled: true}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

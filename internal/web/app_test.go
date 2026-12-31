@@ -206,10 +206,10 @@ func (a *testApp) mediaServer(name, msType, rawURL string) int64 {
 
 func (a *testApp) downloader(name string) int64 {
 	a.t.Helper()
-	id, err := a.db.CreateDownloader(db.Downloader{
+	id, err := a.db.SaveDownloader(db.Downloader{
 		Name: name, Type: "qbittorrent", URL: a.qbit.URL, Enabled: true,
 		BackupDownloadLimit: 1500, BackupUploadLimit: 300,
-	})
+	}, nil)
 	if err != nil {
 		a.t.Fatalf("creating downloader: %v", err)
 	}

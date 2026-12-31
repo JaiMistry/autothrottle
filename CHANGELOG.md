@@ -7,12 +7,27 @@ and AutoThrottle adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Schedules for download clients: time windows with their own rates, with or without throttling while someone's streaming. The client's own scheduler has to be off, and AutoThrottle can turn it off for you.
+- "Use alternative speed while throttling" for qBittorrent and Transmission, off by default.
+- Disable throttling can end by itself at a time you choose.
+- The database is copied to `autothrottle-before-upgrade.db` before an update changes it.
+
+### Changed
+
+- Saving a download client now tests its connection, and keeps your settings even if the test fails.
+- Buttons are easier to see, and mappings set to Throttle are yellow.
+- The Dashboard's lists show two rows and scroll for the rest.
+
 ### Fixed
 
 - A media server that goes offline while nothing is playing now shows as unreachable.
 - Ignoring local network playback now goes by the local networks set in Jellyfin or Emby, if there are any.
 - The Logs page now warns when Jellyfin sees several devices at one address, and says how to fix it.
 - The sidebar, and the total above Throttle History, no longer jump as they animate.
+- The Logs page now says when default rates came back because throttling was disabled.
+- The banner now says which day throttling was disabled, not only the time.
 
 ## [1.2.2] - 2026-12-21
 

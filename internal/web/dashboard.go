@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/url"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -56,6 +57,10 @@ type downloaderRowView struct {
 	Cause string
 	Down  int64
 	Up    int64
+	// Tag is the time window in force. EditID set makes it a row whose
+	// schedule isn't applied, and is what its Configure button opens.
+	Tag    string
+	EditID int64
 }
 
 type logRowView struct {
@@ -64,6 +69,7 @@ type logRowView struct {
 	Message    string
 	Downloader string
 	Server     string
+	Window     string // the time window it is about, in the server's place
 }
 
 type dashboardData struct {
@@ -192,6 +198,8 @@ func (s *Server) buildDashboardData(r *http.Request) (dashboardData, error) {
 	throttledNames := []string{}
 	unresolvedCount := 0
 	allNormal := len(downloaders) > 0
+	now := time.Now()
+	var inWindow, notApplied []string // sentences for the headline
 	for _, dl := range downloaders {
 		state := s.scheduler.State(dl.ID)
 		row := downloaderRowView{Name: dl.Name, Type: dl.Type}
@@ -224,12 +232,24 @@ func (s *Server) buildDashboardData(r *http.Request) (dashboardData, error) {
 			}
 			row.Down, row.Up = state.DownloadKBps, state.UploadKBps
 			throttledNames = append(throttledNames, dl.Name)
+		case state.Conflict:
+			row.State = "conflict"
+			row.Cause = "Schedule not applied"
+			row.EditID = dl.ID
+			notApplied = append(notApplied, dl.Name+"'s schedule isn't being applied.")
 		default:
 			row.State = "normal"
 			row.Cause = "nothing mapped is playing"
+			if rule := windowRule(state, now); rule != "" {
+				row.Cause = rule
+			}
+			row.Tag = state.Window
 			row.Down, row.Up = state.DownloadKBps, state.UploadKBps
+			if state.Window != "" {
+				inWindow = append(inWindow, fmt.Sprintf("%s is on its %s until %s.", dl.Name, state.Window, clockTime(state.Until)))
+			}
 		}
-		if row.State != "normal" {
+		if row.State != "normal" && row.State != "conflict" {
 			allNormal = false
 		}
 		data.Downloaders = append(data.Downloaders, row)
@@ -244,7 +264,7 @@ func (s *Server) buildDashboardData(r *http.Request) (dashboardData, error) {
 	data.Hero = buildHero(heroInput{
 		paused: paused, sessions: totalSessions, throttled: throttledNames,
 		servers: len(mediaServers), downloaders: len(downloaders), unresolved: unresolved,
-		releasing: s.scheduler.ReleasePending(),
+		releasing: s.scheduler.ReleasePending(), inWindow: inWindow, notApplied: notApplied,
 	})
 	if since, ok := s.scheduler.ThrottlingSince(); ok && data.Hero.Tone == "warn" {
 		data.Hero.Since = since
@@ -256,6 +276,8 @@ func (s *Server) buildDashboardData(r *http.Request) (dashboardData, error) {
 	case !data.Ready || paused:
 	case len(throttledNames) > 0:
 		data.HeroBorder = "warn"
+	case len(inWindow) > 0:
+		data.HeroBorder = "schedule"
 	case allNormal:
 		data.HeroBorder = "good"
 	}
@@ -299,6 +321,9 @@ type heroInput struct {
 	unresolved  bool
 	// releasing: a throttle outlasting its playback for a moment.
 	releasing bool
+	// inWindow and notApplied name the downloaders in a time window, and
+	// those whose schedule can't be applied, a sentence each.
+	inWindow, notApplied []string
 }
 
 // buildHero writes the sentence at the top of the page.
@@ -336,6 +361,13 @@ func buildHero(in heroInput) heroState {
 		return h
 	case in.unresolved:
 		return heroState{Statement: "State not resolved yet", Reason: "Nothing mapped is playing.", Tone: "dim"}
+	case len(in.inWindow)+len(in.notApplied) > 0:
+		h := heroState{Statement: "Nothing is throttled", Tone: "good"}
+		if len(in.inWindow) > 0 {
+			h.Tone = "schedule"
+		}
+		h.Reason = strings.Join(append(in.inWindow, in.notApplied...), " ")
+		return h
 	default:
 		return heroState{Statement: "Nothing is throttled", Reason: "All downloaders at default rates.", Tone: "good"}
 	}
@@ -483,7 +515,7 @@ func logRows(events []db.Event, servers []db.MediaServer, downloaders []db.Downl
 
 	out := make([]logRowView, 0, len(events))
 	for _, e := range events {
-		row := logRowView{Level: e.Level, Message: e.Message}
+		row := logRowView{Level: e.Level, Message: e.Message, Window: e.WindowName.String}
 		if t, err := time.Parse(db.TimeFormat, e.OccurredAt); err == nil {
 			row.Time = t.Local().Format("15:04:05")
 		} else {
@@ -507,10 +539,48 @@ func count(n int, one, many string) string {
 	return fmt.Sprintf("%d %s", n, many)
 }
 
-// togglePause flips the switch and goes back to the page it was pressed
-// on: the banner's Resume is on every page, not only the Dashboard's.
+// togglePause sets the switch as the button said, or flips it when none is
+// given: throttling may have turned itself back on since the page was drawn.
 func (s *Server) togglePause(w http.ResponseWriter, r *http.Request) {
-	s.scheduler.SetPaused(r.Context(), !s.scheduler.Paused())
+	paused, err := strconv.ParseBool(r.PostFormValue("paused"))
+	if err != nil {
+		paused = !s.scheduler.Paused()
+	}
+	s.scheduler.SetPaused(r.Context(), paused)
+	goBack(w, r)
+}
+
+// pauseUntil sets when throttling turns itself back on: the next time the
+// clock reads until, or never.
+func (s *Server) pauseUntil(w http.ResponseWriter, r *http.Request) {
+	if r.PostFormValue("never") != "" {
+		s.scheduler.SetPausedUntil(time.Time{})
+		goBack(w, r)
+		return
+	}
+	at, err := time.Parse("15:04", r.PostFormValue("until"))
+	if err != nil {
+		http.Error(w, "until must be a time, such as 16:30", http.StatusBadRequest)
+		return
+	}
+	s.scheduler.SetPausedUntil(nextAt(at.Hour(), at.Minute(), time.Now()))
+	goBack(w, r)
+}
+
+// nextAt is the first time after now that the server's clock reads hour
+// and minute.
+func nextAt(hour, minute int, now time.Time) time.Time {
+	now = now.In(time.Local)
+	t := time.Date(now.Year(), now.Month(), now.Day(), hour, minute, 0, 0, time.Local)
+	if !t.After(now) {
+		t = time.Date(now.Year(), now.Month(), now.Day()+1, hour, minute, 0, 0, time.Local)
+	}
+	return t
+}
+
+// goBack returns to the page a banner's button was pressed on: it is on
+// every page, not only the Dashboard's.
+func goBack(w http.ResponseWriter, r *http.Request) {
 	back := "/"
 	if ref, err := url.Parse(r.Referer()); err == nil && ref.Host == r.Host {
 		back = auth.SafeNext(ref.RequestURI())
@@ -520,7 +590,9 @@ func (s *Server) togglePause(w http.ResponseWriter, r *http.Request) {
 
 // page fills the fields every template needs.
 func (s *Server) page(r *http.Request, title, active string) pageData {
-	return pageData{
+	now := time.Now().In(time.Local)
+	_, offset := now.Zone()
+	data := pageData{
 		Asset:         s.assets.URL,
 		Title:         title,
 		Active:        active,
@@ -529,7 +601,16 @@ func (s *Server) page(r *http.Request, title, active string) pageData {
 		Version:       version.Label(),
 		Paused:        s.scheduler.Paused(),
 		PausedSince:   s.pausedSince(),
+		UTCOffset:     offset / 60,
 	}
+	if until := s.scheduler.PausedUntil(); !until.IsZero() {
+		until = until.In(time.Local)
+		data.PausedUntil, data.PausedUntilAt = clockTime(until), until.Format("15:04")
+		if until.YearDay() != now.YearDay() {
+			data.PausedUntil += " tomorrow"
+		}
+	}
+	return data
 }
 
 // pausedSince is when throttling was disabled, as the banner shows it.
@@ -538,7 +619,29 @@ func (s *Server) pausedSince() string {
 	if !ok {
 		return ""
 	}
-	return since.In(time.Local).Format("3:04 PM")
+	return sinceText(since, time.Now())
+}
+
+// sinceText is a moment in the past, with its day unless that is today:
+// "2:06 PM", "yesterday at 2:06 PM", "Monday at 2:06 PM" within the week,
+// "December 21 at 2:06 PM" before that, and with its year once a year ago.
+func sinceText(t, now time.Time) string {
+	t, now = t.In(time.Local), now.In(time.Local)
+	daysAgo := func(n int) bool {
+		y, m, d := now.AddDate(0, 0, -n).Date()
+		return !t.Before(time.Date(y, m, d, 0, 0, 0, 0, time.Local))
+	}
+	switch {
+	case daysAgo(0):
+		return clockTime(t)
+	case daysAgo(1):
+		return "yesterday at " + clockTime(t)
+	case daysAgo(6):
+		return t.Format("Monday") + " at " + clockTime(t)
+	case !t.After(now.AddDate(-1, 0, 0)):
+		return t.Format("January 2, 2006") + " at " + clockTime(t)
+	}
+	return t.Format("January 2") + " at " + clockTime(t)
 }
 
 // pausedBanner serves the banner on its own, so every page follows the

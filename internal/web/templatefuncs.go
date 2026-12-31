@@ -5,6 +5,8 @@ import (
 	"html/template"
 	"strconv"
 	"strings"
+
+	"github.com/JaiMistry/autothrottle/internal/clients"
 )
 
 // templateFuncs are the helpers html/template doesn't ship. Kept few: real
@@ -20,7 +22,20 @@ func templateFuncs() template.FuncMap {
 		"mapkey":          mappingKey,
 		"leadWords":       leadWords,
 		"lastWord":        lastWord,
+		"downloaderTypes": clients.Downloaders,
+		"usernameTypes":   usernameTypes,
 	}
+}
+
+// usernameTypes is the download client types whose form has a username.
+func usernameTypes() string {
+	var types []string
+	for _, d := range clients.Downloaders() {
+		if !d.PasswordOnly {
+			types = append(types, d.Type)
+		}
+	}
+	return strings.Join(types, " ")
 }
 
 // leadWords and lastWord split text at its last space, so a hint can be

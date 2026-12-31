@@ -11,7 +11,7 @@ func TestSeedingMappingsForNewEntries(t *testing.T) {
 	if err != nil {
 		t.Fatalf("creating media server: %v", err)
 	}
-	dlID, err := d.CreateDownloader(Downloader{Name: "qb", Type: "qbittorrent", URL: "http://d", Enabled: true})
+	dlID, err := d.SaveDownloader(Downloader{Name: "qb", Type: "qbittorrent", URL: "http://d", Enabled: true}, nil)
 	if err != nil {
 		t.Fatalf("creating downloader: %v", err)
 	}

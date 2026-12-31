@@ -28,4 +28,7 @@
   --at-good:#4ade80;
   --at-warn:#f5a623;
   --at-critical:#f2545b;
+
+  /* A schedule window in force */
+  --at-schedule:#a78bfa;
 }

@@ -39,7 +39,7 @@ func TestEveryConnectionDot(t *testing.T) {
 	_, _ = app.db.CreateMediaServer(db.MediaServer{Name: "Off", Type: "emby", URL: "http://emby.lan"})
 	app.watchers.running[ms] = true
 	dl := app.downloader("qBit")
-	_, _ = app.db.CreateDownloader(db.Downloader{Name: "Idle", Type: "transmission", URL: "http://tr.lan"})
+	_, _ = app.db.SaveDownloader(db.Downloader{Name: "Idle", Type: "transmission", URL: "http://tr.lan"}, nil)
 	app.setMapping(ms, dl, true)
 	waitFor(t, "the downloader to resolve", func() bool { return app.sched.State(dl).Known })
 
@@ -159,8 +159,8 @@ func TestMediaServerCredentialFields(t *testing.T) {
 func TestUndecryptableCredentials(t *testing.T) {
 	app := newApp(t)
 	ms, _ := app.db.CreateMediaServer(db.MediaServer{Name: "Jelly", Type: "jellyfin", URL: "http://jf.lan", CredentialEncrypted: "garbled"})
-	dl, _ := app.db.CreateDownloader(db.Downloader{Name: "qBit", Type: "qbittorrent", URL: app.qbit.URL,
-		CredentialEncrypted: sql.NullString{String: "garbled", Valid: true}})
+	dl, _ := app.db.SaveDownloader(db.Downloader{Name: "qBit", Type: "qbittorrent", URL: app.qbit.URL,
+		CredentialEncrypted: sql.NullString{String: "garbled", Valid: true}}, nil)
 
 	expectBody(t, app.post(fmt.Sprintf("/configuration/media-servers/%d/test", ms), nil), "could not be decrypted")
 	expectBody(t, app.post(fmt.Sprintf("/configuration/downloaders/%d/test", dl), nil), "could not be read")

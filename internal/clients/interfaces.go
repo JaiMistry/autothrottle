@@ -118,29 +118,6 @@ type RateLimiter interface {
 	SetLimits(ctx context.Context, baseURL, username, password string, downloadLimitKBps, uploadLimitKBps int64) error
 }
 
-// SupportedDownloaderType reports whether this build can control a
-// download client type.
-func SupportedDownloaderType(dlType string) bool { return RateLimiterFor(dlType) != nil }
-
-// DownloaderUsesUsername reports whether a download client type signs in
-// with a username as well as a password. Deluge's Web UI has a password
-// only.
-func DownloaderUsesUsername(dlType string) bool { return dlType != "deluge" }
-
-// TestDownloader runs the connection test for a downloader's type.
-func TestDownloader(ctx context.Context, dlType, baseURL, username, password string) error {
-	switch dlType {
-	case "qbittorrent":
-		return TestQBittorrent(ctx, baseURL, username, password)
-	case "transmission":
-		return TestTransmission(ctx, baseURL, username, password)
-	case "deluge":
-		return TestDeluge(ctx, baseURL, password)
-	default:
-		return fmt.Errorf("unsupported downloader type %q", dlType)
-	}
-}
-
 // QBittorrent implements RateLimiter against qBittorrent's WebUI API.
 type QBittorrent struct{}
 
@@ -161,19 +138,4 @@ type Deluge struct{}
 
 func (Deluge) SetLimits(ctx context.Context, baseURL, _, password string, downloadLimitKBps, uploadLimitKBps int64) error {
 	return SetDelugeLimits(ctx, baseURL, password, downloadLimitKBps, uploadLimitKBps)
-}
-
-// RateLimiterFor resolves a downloader's type to its implementation,
-// or nil for an unsupported one.
-func RateLimiterFor(downloaderType string) RateLimiter {
-	switch downloaderType {
-	case "qbittorrent":
-		return QBittorrent{}
-	case "transmission":
-		return Transmission{}
-	case "deluge":
-		return Deluge{}
-	default:
-		return nil
-	}
 }

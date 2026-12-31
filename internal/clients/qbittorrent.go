@@ -2,6 +2,7 @@ package clients
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -113,24 +114,29 @@ func qbittorrentSignedIn(ctx context.Context, baseURL, username, password string
 // queued. Takes KB/s; the API wants bytes/s. 0 means unlimited.
 func SetQBittorrentLimits(ctx context.Context, baseURL, username, password string, downloadLimitKBps, uploadLimitKBps int64) error {
 	baseURL = strings.TrimRight(baseURL, "/")
+	return qbittorrentDo(ctx, baseURL, username, password, func(client *http.Client) error {
+		return qbittorrentSetLimits(ctx, client, baseURL, downloadLimitKBps, uploadLimitKBps)
+	})
+}
 
-	// Without credentials (auth bypassed for local clients), no sign-in.
+// qbittorrentDo runs do with a signed-in client, signing in again once if
+// the kept session has ended: it expired, or qBittorrent restarted.
+// Without credentials (auth bypassed for local clients), no sign-in.
+func qbittorrentDo(ctx context.Context, baseURL, username, password string, do func(*http.Client) error) error {
 	if username == "" && password == "" {
-		return qbittorrentSetLimits(ctx, newHTTPClient(RequestTimeout), baseURL, downloadLimitKBps, uploadLimitKBps)
+		return do(newHTTPClient(RequestTimeout))
 	}
 	client, err := qbittorrentSignedIn(ctx, baseURL, username, password, false)
 	if err != nil {
 		return err
 	}
-	err = qbittorrentSetLimits(ctx, client, baseURL, downloadLimitKBps, uploadLimitKBps)
-	if errors.Is(err, errQBittorrentSignedOut) {
-		// The session expired, or qBittorrent restarted: sign in again, once.
-		if client, err = qbittorrentSignedIn(ctx, baseURL, username, password, true); err != nil {
-			return err
-		}
-		err = qbittorrentSetLimits(ctx, client, baseURL, downloadLimitKBps, uploadLimitKBps)
+	if err = do(client); !errors.Is(err, errQBittorrentSignedOut) {
+		return err
 	}
-	return err
+	if client, err = qbittorrentSignedIn(ctx, baseURL, username, password, true); err != nil {
+		return err
+	}
+	return do(client)
 }
 
 func qbittorrentSetLimits(ctx context.Context, client *http.Client, baseURL string, downloadLimitKBps, uploadLimitKBps int64) error {
@@ -193,26 +199,144 @@ func qbittorrentLogin(ctx context.Context, baseURL, username, password string) (
 
 func qbittorrentSetLimit(ctx context.Context, client *http.Client, baseURL, path string, limitKBps int64) error {
 	limitBytesPerSec := limitKBps * 1024
-	form := url.Values{"limit": {strconv.FormatInt(limitBytesPerSec, 10)}}
+	return qbittorrentStatus(qbittorrentPost(ctx, client, baseURL, path, url.Values{"limit": {strconv.FormatInt(limitBytesPerSec, 10)}}))
+}
+
+// SchedulerOn reads "Schedule the use of alternative rate limits".
+func (QBittorrent) SchedulerOn(ctx context.Context, baseURL, username, password string) (on bool, err error) {
+	baseURL = strings.TrimRight(baseURL, "/")
+	err = qbittorrentDo(ctx, baseURL, username, password, func(client *http.Client) error {
+		var prefs struct {
+			SchedulerEnabled *bool `json:"scheduler_enabled"`
+		}
+		if err := qbittorrentGetJSON(ctx, client, baseURL, "/api/v2/app/preferences", &prefs); err != nil {
+			return fmt.Errorf("reading preferences: %w", err)
+		}
+		if prefs.SchedulerEnabled == nil {
+			return fmt.Errorf("reading preferences: qBittorrent didn't say whether its scheduler is on")
+		}
+		on = *prefs.SchedulerEnabled
+		return nil
+	})
+	return on, err
+}
+
+// TurnOffScheduler also leaves alternative speed, which turning the
+// schedule off doesn't: caught mid-schedule, it would stay slow.
+func (QBittorrent) TurnOffScheduler(ctx context.Context, baseURL, username, password string) error {
+	baseURL = strings.TrimRight(baseURL, "/")
+	return qbittorrentDo(ctx, baseURL, username, password, func(client *http.Client) error {
+		if err := qbittorrentSetPreferences(ctx, client, baseURL, map[string]bool{"scheduler_enabled": false}); err != nil {
+			return fmt.Errorf("turning off the alternative speed schedule: %w", err)
+		}
+		return qbittorrentSwitchAlternative(ctx, client, baseURL, false)
+	})
+}
+
+// SetAlternative writes both sets by name, since setDownloadLimit and
+// setUploadLimit change whichever is in force.
+func (QBittorrent) SetAlternative(ctx context.Context, baseURL, username, password string, normal Limits, alternative *Limits) error {
+	baseURL = strings.TrimRight(baseURL, "/")
+	prefs := map[string]int64{
+		"dl_limit": qbittorrentBytes(normal.DownloadKBps),
+		"up_limit": qbittorrentBytes(normal.UploadKBps),
+	}
+	if alternative != nil {
+		prefs["alt_dl_limit"] = qbittorrentBytes(alternative.DownloadKBps)
+		prefs["alt_up_limit"] = qbittorrentBytes(alternative.UploadKBps)
+	}
+	return qbittorrentDo(ctx, baseURL, username, password, func(client *http.Client) error {
+		if err := qbittorrentSetPreferences(ctx, client, baseURL, prefs); err != nil {
+			return fmt.Errorf("setting speed limits: %w", err)
+		}
+		return qbittorrentSwitchAlternative(ctx, client, baseURL, alternative != nil)
+	})
+}
+
+// qbittorrentMaxKBps is the most a preference can hold: a 32-bit count of
+// bytes, and a larger one would become unlimited.
+const qbittorrentMaxKBps = (1<<31 - 1) / 1024
+
+func qbittorrentBytes(kbps int64) int64 { return min(max(kbps, 0), qbittorrentMaxKBps) * 1024 }
+
+// qbittorrentSwitchAlternative turns alternative speed on or off. 4.5 and
+// later can be told which; before that it can only be toggled.
+func qbittorrentSwitchAlternative(ctx context.Context, client *http.Client, baseURL string, on bool) error {
+	mode := "0"
+	if on {
+		mode = "1"
+	}
+	status, err := qbittorrentPost(ctx, client, baseURL, "/api/v2/transfer/setSpeedLimitsMode", url.Values{"mode": {mode}})
+	if err == nil && status == http.StatusNotFound {
+		var current int
+		if err := qbittorrentGetJSON(ctx, client, baseURL, "/api/v2/transfer/speedLimitsMode", &current); err != nil {
+			return fmt.Errorf("reading alternative speed: %w", err)
+		}
+		if (current == 1) == on {
+			return nil
+		}
+		status, err = qbittorrentPost(ctx, client, baseURL, "/api/v2/transfer/toggleSpeedLimitsMode", nil)
+	}
+	if err := qbittorrentStatus(status, err); err != nil {
+		return fmt.Errorf("switching alternative speed: %w", err)
+	}
+	return nil
+}
+
+func qbittorrentSetPreferences(ctx context.Context, client *http.Client, baseURL string, prefs any) error {
+	encoded, err := json.Marshal(prefs)
+	if err != nil {
+		return fmt.Errorf("encoding preferences: %w", err)
+	}
+	return qbittorrentStatus(qbittorrentPost(ctx, client, baseURL, "/api/v2/app/setPreferences", url.Values{"json": {string(encoded)}}))
+}
+
+// qbittorrentPost sends a form and returns the reply's status.
+func qbittorrentPost(ctx context.Context, client *http.Client, baseURL, path string, form url.Values) (int, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, baseURL+path, strings.NewReader(form.Encode()))
 	if err != nil {
-		return fmt.Errorf("building request: %w", err)
+		return 0, fmt.Errorf("building request: %w", err)
 	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.Header.Set("Referer", baseURL)
+	resp, err := client.Do(req)
+	if err != nil {
+		return 0, fmt.Errorf("connecting to %s: %w", baseURL, err)
+	}
+	_ = resp.Body.Close()
+	return resp.StatusCode, nil
+}
 
+func qbittorrentGetJSON(ctx context.Context, client *http.Client, baseURL, path string, out any) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, baseURL+path, nil)
+	if err != nil {
+		return fmt.Errorf("building request: %w", err)
+	}
+	req.Header.Set("Referer", baseURL)
 	resp, err := client.Do(req)
 	if err != nil {
 		return fmt.Errorf("connecting to %s: %w", baseURL, err)
 	}
 	defer func() { _ = resp.Body.Close() }()
-
-	switch resp.StatusCode {
-	case http.StatusOK:
-		return nil
-	case http.StatusForbidden, http.StatusUnauthorized:
-		return fmt.Errorf("%w (status %d)", errQBittorrentSignedOut, resp.StatusCode)
-	default:
-		return fmt.Errorf("server responded with unexpected status %d", resp.StatusCode)
+	if err := qbittorrentStatus(resp.StatusCode, nil); err != nil {
+		return err
 	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(out); err != nil {
+		return fmt.Errorf("decoding response: %w", err)
+	}
+	return nil
+}
+
+// qbittorrentStatus is the error in a reply, telling an ended session
+// apart from any other.
+func qbittorrentStatus(status int, err error) error {
+	switch {
+	case err != nil:
+		return err
+	case status == http.StatusOK:
+		return nil
+	case status == http.StatusForbidden || status == http.StatusUnauthorized:
+		return fmt.Errorf("%w (status %d)", errQBittorrentSignedOut, status)
+	}
+	return fmt.Errorf("server responded with unexpected status %d", status)
 }

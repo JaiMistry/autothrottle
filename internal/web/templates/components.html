@@ -50,7 +50,7 @@
   {{if .Footnote}}<div class="at-stat-foot">{{.Footnote}}</div>{{end}}
 </div>{{end}}
 
-{{/* Args: Tone (info|good|warn|error), Label */}}
+{{/* Args: Tone (info|good|warn|error|schedule), Label */}}
 {{define "badge"}}<span class="at-badge{{if .Tone}} at-badge--{{.Tone}}{{end}}">{{.Label}}</span>{{end}}
 
 {{/* Args: Tone, Title, Body */}}
@@ -130,8 +130,10 @@
   <div class="at-dlrow">
     <div class="at-dlrow-head">
       {{/* Paused reads as default rates: that is the rate in force. */}}
-      {{if or (eq .State "normal") (eq .State "paused")}}{{template "rowdot" "Default rates"}}{{end}}
+      {{if or (eq .State "normal") (eq .State "paused")}}{{template "rowdot" (or .Tag "Default rates")}}{{end}}
+      {{if eq .State "conflict"}}<span class="at-flag" data-tone="critical" role="img" aria-label="Caution"><span class="at-flag-icon">{{template "flagicon" dict "Icon" "unreachable" "Size" "md"}}</span></span>{{end}}
       <span class="at-rowname{{if eq .State "disabled"}} at-rowname--muted{{end}}">{{.Name}}</span>
+      {{with .Tag}}{{template "badge" dict "Tone" "schedule" "Label" .}}{{end}}
       {{if eq .State "throttled"}}{{template "statusflag" dict "Tone" "warn" "Icon" "throttled" "Label" "Throttled"}}
       {{else if eq .State "unreachable"}}{{template "statusflag" dict "Tone" "critical" "Icon" "unreachable" "Label" "Unreachable"}}
       {{else if eq .State "disabled"}}{{template "statusflag" dict "Tone" "neutral" "Icon" "disabled" "Label" "Disabled"}}
@@ -140,7 +142,8 @@
     </div>
     <span class="at-dlrow-reason">{{.Cause}}</span>
     <div class="at-dlrow-side">
-      <span class="at-dlrow-rates">{{template "ratefigure" dict "Down" .Down "Up" .Up}}</span>
+      {{if .EditID}}<a class="at-btn at-btn--xs" href="/configuration?tab=downloaders&amp;edit={{.EditID}}" hx-target="body" hx-swap="innerHTML" aria-label="Configure {{.Name}}">Configure</a>
+      {{else}}<span class="at-dlrow-rates">{{template "ratefigure" dict "Down" .Down "Up" .Up}}</span>{{end}}
     </div>
   </div>
 </div>{{end}}
@@ -150,7 +153,7 @@
 {{define "logrow"}}<div class="at-logrow" data-level="{{.Level}}">
   <span class="at-logrow-time">{{.Time}}</span>
   <span class="at-logrow-level">{{template "badge" dict "Tone" (levelTone .Level) "Label" .Level}}</span>
-  <span class="at-logrow-msg">{{.Message}}{{if or .Downloader .Server}}<span class="at-logrow-cause">{{with .Server}}<span class="at-logrow-tag">{{.}}</span>{{end}}{{if and .Downloader .Server}}<span class="at-logrow-arrow" aria-label="throttles">→</span>{{end}}{{with .Downloader}}<span class="at-logrow-tag">{{.}}</span>{{end}}</span>{{end}}</span>
+  <span class="at-logrow-msg">{{.Message}}{{if or .Downloader .Server .Window}}<span class="at-logrow-cause">{{with .Server}}<span class="at-logrow-tag">{{.}}</span>{{end}}{{with .Window}}<span class="at-logrow-tag at-logrow-tag--window">{{.}}</span>{{end}}{{if and .Downloader (or .Server .Window)}}<span class="at-logrow-arrow" aria-label="{{if .Window}}applies to{{else}}throttles{{end}}">→</span>{{end}}{{with .Downloader}}<span class="at-logrow-tag">{{.}}</span>{{end}}</span>{{end}}</span>
 </div>{{end}}
 
 {{/* PagedLog: a fixed page size, so the card never grows downward. */}}
@@ -158,12 +161,12 @@
   <header class="at-card-head">
     <h2 class="at-card-title">{{.Title}}</h2>
     <span class="at-card-action">
-      <button class="at-btn at-btn--ghost at-btn--xs"
+      <button class="at-btn at-btn--xs"
               hx-get="{{.Endpoint}}?per={{.PerPage}}{{.Query}}" hx-target="#{{.TargetID}}" hx-swap="outerHTML">Refresh</button>
       {{if .ClearEndpoint}}<form method="post" action="{{.ClearEndpoint}}" style="display:contents"
             hx-post="{{.ClearEndpoint}}" hx-target="{{.ClearTarget}}" hx-swap="outerHTML">
         <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
-        <button class="at-btn at-btn--ghost at-btn--xs" type="submit" {{if eq .Total 0}}disabled{{end}}>Clear</button>
+        <button class="at-btn at-btn--xs" type="submit" {{if eq .Total 0}}disabled{{end}}>Clear</button>
       </form>{{end}}
     </span>
   </header>
@@ -182,10 +185,10 @@
                 hx-get="{{.Endpoint}}?{{.QueryNoAmp}}" hx-target="#{{.TargetID}}" hx-swap="outerHTML" aria-label="Rows per page">
           {{$per := .PerPage}}{{range .PerOptions}}<option value="{{.}}" {{if eq . $per}}selected{{end}}>{{.}} per page</option>{{end}}
         </select>
-        <button class="at-btn at-btn--ghost at-btn--xs" {{if not .HasPrev}}disabled{{end}} aria-label="Previous page"
+        <button class="at-btn at-btn--xs" {{if not .HasPrev}}disabled{{end}} aria-label="Previous page"
                 hx-get="{{.Endpoint}}?per={{.PerPage}}&page={{.PrevPage}}{{.Query}}" hx-target="#{{.TargetID}}" hx-swap="outerHTML">{{template "ratearrow" dict "Dir" "left" "Size" 13}}</button>
         <span class="at-mono" style="font-size:var(--text-label);color:var(--text-faint)">{{.Page}} / {{.Pages}}</span>
-        <button class="at-btn at-btn--ghost at-btn--xs" {{if not .HasNext}}disabled{{end}} aria-label="Next page"
+        <button class="at-btn at-btn--xs" {{if not .HasNext}}disabled{{end}} aria-label="Next page"
                 hx-get="{{.Endpoint}}?per={{.PerPage}}&page={{.NextPage}}{{.Query}}" hx-target="#{{.TargetID}}" hx-swap="outerHTML">{{template "ratearrow" dict "Dir" "right" "Size" 13}}</button>
       </div>
     </div>
@@ -212,7 +215,7 @@
     <span class="at-field-label">{{.Label}}{{if .Help}}<a class="at-helplink" href="{{.Help}}" target="_blank" rel="noreferrer" title="{{.HelpLabel}}" aria-label="{{.HelpLabel}}">?</a>{{end}}</span>
     <input class="at-input at-input--mono" type="password" name="{{or .Name "token"}}" autocomplete="off"
            placeholder="{{if .HasCredential}}••••••••{{else}}{{.Placeholder}}{{end}}">
-    {{if .HasCredential}}<span class="at-field-hint" data-keep-hint>Leave blank to keep the existing value.</span>{{end}}
+    {{if .HasCredential}}<span class="at-field-hint" data-keep-hint hidden>Enter it again for the new address or username.</span>{{end}}
   </label>
 </div>{{end}}
 
@@ -223,12 +226,26 @@
 {{define "pausedbanner"}}<div id="paused-banner" hx-get="/paused-banner" hx-trigger="live, every 5s [atLivePoll(this)]"
      hx-swap="outerHTML" hx-target="this" hx-disinherit="*" data-live="dashboard">
   {{- if .Paused}}
-  <div class="at-paused" role="status">
+  <div class="at-paused">
     <span class="at-paused-glyph" aria-hidden="true"><span></span><span></span></span>
-    <span class="at-paused-text"><b>Throttling disabled</b>{{with .PausedSince}} since {{.}}{{end}}. Download clients restored to default speeds.</span>
-    <form method="post" action="/pause-toggle">
+    <span class="at-paused-text" role="status"><b>Throttling disabled</b>{{if .PausedUntil}} until {{.PausedUntil}}{{else if .PausedSince}} since {{.PausedSince}}{{end}}. Download clients restored to default speeds.</span>
+    <div class="at-paused-actions">
+      <button type="button" class="at-btn" data-pause-edit>{{if .PausedUntil}}Change end time{{else}}Set end time{{end}}</button>
+      <form method="post" action="/pause-toggle">
+        <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+        <input type="hidden" name="paused" value="false">
+        <button type="submit" class="at-btn at-paused-main at-paused-resume">Resume throttling</button>
+      </form>
+    </div>
+    <form method="post" action="/pause-until" class="at-paused-editor" data-utc-offset="{{.UTCOffset}}">
       <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
-      <button type="submit" class="at-btn at-paused-resume">Resume throttling</button>
+      <label class="at-paused-field">Turn back on at <input class="at-input at-input--mono" type="time" name="until" value="{{.PausedUntilAt}}" required></label>
+      <span class="at-paused-in" aria-live="polite"></span>
+      <div class="at-paused-actions">
+        {{if .PausedUntil}}<button type="submit" class="at-btn" name="never" value="1" formnovalidate>No end time</button>{{end}}
+        <button type="button" class="at-btn" data-pause-cancel>Cancel</button>
+        <button type="submit" class="at-btn at-paused-main">Save</button>
+      </div>
     </form>
   </div>
   {{- end}}

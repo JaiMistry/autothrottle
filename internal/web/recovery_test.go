@@ -38,7 +38,7 @@ func TestConnectionTestRecoversAFailingDownloader(t *testing.T) {
 		t.Run(via, func(t *testing.T) {
 			app := newApp(t)
 			qbit, up := restartingQbit(t)
-			id, err := app.db.CreateDownloader(db.Downloader{Name: "qBit", Type: "qbittorrent", URL: qbit.URL, Enabled: true})
+			id, err := app.db.SaveDownloader(db.Downloader{Name: "qBit", Type: "qbittorrent", URL: qbit.URL, Enabled: true}, nil)
 			if err != nil {
 				t.Fatal(err)
 			}

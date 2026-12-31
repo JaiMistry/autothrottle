@@ -40,7 +40,7 @@ func TestTurningOffAThrottledDownloaderRestoresIt(t *testing.T) {
 	s, database, limiter, dlID := throttledDownloader(t)
 	dl, _ := database.GetDownloader(dlID)
 	dl.Enabled = false
-	if err := database.UpdateDownloader(dl); err != nil {
+	if _, err := database.SaveDownloader(dl, nil); err != nil {
 		t.Fatal(err)
 	}
 	s.resolve(context.Background())
@@ -90,7 +90,7 @@ func TestAFailedRestoreIsReportedOnce(t *testing.T) {
 	s.limiterFor = func(string) clients.RateLimiter { return failingLimiter{} }
 	dl, _ := database.GetDownloader(dlID)
 	dl.Enabled = false
-	if err := database.UpdateDownloader(dl); err != nil {
+	if _, err := database.SaveDownloader(dl, nil); err != nil {
 		t.Fatal(err)
 	}
 	s.resolve(context.Background())

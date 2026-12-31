@@ -1,6 +1,7 @@
 package db
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
@@ -67,10 +68,9 @@ func TestEveryCallFailsOnAClosedDatabase(t *testing.T) {
 		"GetMediaServer":         func() error { _, err := d.GetMediaServer(1); return err },
 		"UpdateMediaServer":      func() error { return d.UpdateMediaServer(MediaServer{}) },
 		"DeleteMediaServer":      func() error { return d.DeleteMediaServer(1) },
-		"CreateDownloader":       func() error { _, err := d.CreateDownloader(Downloader{}); return err },
+		"SaveDownloader":         func() error { _, err := d.SaveDownloader(Downloader{}, nil); return err },
 		"ListDownloaders":        func() error { _, err := d.ListDownloaders(); return err },
 		"GetDownloader":          func() error { _, err := d.GetDownloader(1); return err },
-		"UpdateDownloader":       func() error { return d.UpdateDownloader(Downloader{}) },
 		"DeleteDownloader":       func() error { return d.DeleteDownloader(1) },
 		"CreateMapping":          func() error { _, err := d.CreateMapping(1, 1); return err },
 		"ListMappings":           func() error { _, err := d.ListMappings(); return err },
@@ -105,7 +105,7 @@ func TestEveryCallFailsOnAClosedDatabase(t *testing.T) {
 		"PruneSessionHistory":    func() error { _, err := d.PruneSessionHistory(now); return err },
 		"GetSetting":             func() error { _, _, err := d.GetSetting("k"); return err },
 		"SetSetting":             func() error { return d.SetSetting("k", "v") },
-		"migrate":                d.migrate,
+		"upgrade":                func() error { return d.upgrade(context.Background(), "x.db", steps) },
 	}
 	for name, call := range calls {
 		if err := call(); err == nil {
@@ -178,15 +178,6 @@ func TestOpenFailures(t *testing.T) {
 	}
 	if _, err := Open(notADB); err == nil {
 		t.Error("opened a file that is not a database")
-	}
-
-	// A schema change that fails is reported, not ignored.
-	d := newTestDB(t)
-	if _, err := d.conn.Exec(`DROP TABLE sessions`); err != nil {
-		t.Fatal(err)
-	}
-	if err := d.migrate(); err == nil {
-		t.Error("migrating without a sessions table succeeded")
 	}
 }
 

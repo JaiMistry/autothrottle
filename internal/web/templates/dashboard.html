@@ -170,6 +170,7 @@
 <div class="at-page-actions" id="dash-actions"{{if .Fragment}} hx-swap-oob="true"{{end}}{{if or (not .Ready) .Paused}} hidden{{end}}>
   {{if and .Ready (not .Paused)}}<form method="post" action="/pause-toggle">
     <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+    <input type="hidden" name="paused" value="true">
     <button type="submit" class="at-btn">Disable throttling</button>
   </form>{{end}}
 </div>
