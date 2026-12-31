@@ -38,10 +38,12 @@ const (
 	EpisodeEnd = 5 * time.Minute
 )
 
-// The pause switch, and when it was last switched on.
+// The pause switch, when it was last switched on, and when it switches
+// itself off again.
 const (
 	keyPaused      = "throttle.paused"
 	keyPausedSince = "throttle.paused_since"
+	keyPausedUntil = "throttle.paused_until"
 )
 
 // Store persists the pause switch.
@@ -71,8 +73,11 @@ func (s *Store) Paused() bool {
 }
 
 func (s *Store) SetPaused(paused bool) error {
-	// Switching off again while off keeps the original time.
+	// Switching off again while off keeps the original time, and its end.
 	if paused && !s.Paused() {
+		if err := s.SetPausedUntil(time.Time{}); err != nil {
+			return err
+		}
 		if err := s.db.SetSetting(keyPausedSince, time.Now().UTC().Format(time.RFC3339)); err != nil {
 			return err
 		}
@@ -92,4 +97,35 @@ func (s *Store) PausedSince() (since time.Time, ok bool) {
 	}
 	since, err = time.Parse(time.RFC3339, raw)
 	return since, err == nil
+}
+
+// SetPausedUntil keeps when throttling turns itself back on; the zero time
+// is never.
+func (s *Store) SetPausedUntil(until time.Time) error {
+	value := ""
+	if !until.IsZero() {
+		value = until.UTC().Format(time.RFC3339)
+	}
+	return s.db.SetSetting(keyPausedUntil, value)
+}
+
+// PausedUntil is when throttling turns itself back on, the zero time if
+// it doesn't.
+func (s *Store) PausedUntil() time.Time {
+	since, ok := s.PausedSince()
+	if !ok {
+		return time.Time{}
+	}
+	raw, _, err := s.db.GetSetting(keyPausedUntil)
+	if err != nil {
+		slog.Error("settings: reading when throttling turns back on", "error", err)
+		return time.Time{}
+	}
+	// One from before it was last switched off was left by an earlier
+	// release, which doesn't clear it.
+	until, err := time.Parse(time.RFC3339, raw)
+	if err != nil || !until.After(since) {
+		return time.Time{}
+	}
+	return until
 }

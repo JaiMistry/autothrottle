@@ -38,6 +38,10 @@ type Scheduler struct {
 	applied map[int64]appliedState
 	// paused mirrors the persisted setting so resolve never reads it.
 	paused bool
+	// pausedUntil is when that ends by itself, zero if it doesn't. pauseMu
+	// keeps one change to either from being stored over a later one.
+	pausedUntil time.Time
+	pauseMu     sync.Mutex
 	// exiting is set by Release: from then on nothing is throttled.
 	exiting bool
 
@@ -162,7 +166,8 @@ func New(database *db.DB, encryptionKey []byte, store *settings.Store) *Schedule
 		switchFor:     clients.SchedulerSwitchFor,
 		now:           time.Now,
 		// Persisted, so a restart does not silently re-enable throttling.
-		paused: store.Paused(),
+		paused:      store.Paused(),
+		pausedUntil: store.PausedUntil(),
 	}
 }
 
@@ -187,13 +192,71 @@ func (s *Scheduler) ReleasePending() bool {
 // default rate. Sessions are still tracked, so resuming re-resolves
 // against whatever is playing.
 func (s *Scheduler) SetPaused(ctx context.Context, paused bool) {
+	message := "throttling disabled"
+	if !paused {
+		message = "throttling turned back on"
+	}
+	s.setPaused(paused, message, func() bool { return true })
+	s.resolve(ctx)
+}
+
+// setPaused changes the switch if wanted still says so, and logs message
+// if that changed anything.
+func (s *Scheduler) setPaused(paused bool, message string, wanted func() bool) bool {
+	s.pauseMu.Lock()
+	defer s.pauseMu.Unlock()
 	s.mu.Lock()
+	if !wanted() {
+		s.mu.Unlock()
+		return false
+	}
+	changed := s.paused != paused
 	s.paused = paused
+	if changed {
+		s.pausedUntil = time.Time{}
+	}
 	s.mu.Unlock()
 	if err := s.settings.SetPaused(paused); err != nil {
 		slog.Error("scheduler: persisting pause state", "error", err)
 	}
-	s.resolve(ctx)
+	if changed {
+		s.event(db.Event{Level: "info", Message: message})
+	}
+	return changed
+}
+
+// SetPausedUntil sets when throttling turns itself back on, the zero time
+// being never. It does nothing while throttling isn't disabled.
+func (s *Scheduler) SetPausedUntil(until time.Time) {
+	s.pauseMu.Lock()
+	defer s.pauseMu.Unlock()
+	s.mu.Lock()
+	changed := s.paused && !s.pausedUntil.Equal(until)
+	if changed {
+		s.pausedUntil = until
+	}
+	s.mu.Unlock()
+	if !changed {
+		return
+	}
+	if err := s.settings.SetPausedUntil(until); err != nil {
+		slog.Error("scheduler: persisting when throttling turns back on", "error", err)
+	}
+	message := "throttling stays disabled until you resume it"
+	if !until.IsZero() {
+		message = "throttling turns back on at " + until.In(time.Local).Format("3:04 PM")
+	}
+	s.event(db.Event{Level: "info", Message: message})
+	live.Notify(s.notify, live.Dashboard)
+	s.wakeClock()
+}
+
+// PausedUntil is when throttling turns itself back on, the zero time if it
+// doesn't.
+func (s *Scheduler) PausedUntil() time.Time {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.pausedUntil
 }
 
 // Release puts every downloader back to its default rates and keeps it
@@ -793,6 +856,11 @@ func (s *Scheduler) decideAndApply(ctx context.Context) {
 	}
 	s.recordThrottlePeriod()
 	live.Notify(s.notify, live.Dashboard)
+	s.wakeClock()
+}
+
+// wakeClock has RunClock look again at what it waits for.
+func (s *Scheduler) wakeClock() {
 	select {
 	case s.wake <- struct{}{}:
 	default:
@@ -977,7 +1045,7 @@ func (r *resolution) message(prev appliedState, known, moved, exiting bool, limi
 		return fmt.Sprintf("%s ended for %s: back to Default", prev.window.Name, name), prev.window.Name
 	case !fresh && prev.inWindow && r.conflict:
 		return "", ""
-	case !fresh && prev.inWindow:
+	case r.paused:
 		return fmt.Sprintf("restored default rate for %s (throttling is disabled)", name), ""
 	}
 	return fmt.Sprintf("restored default rate for %s (nothing mapped is playing)", name), ""

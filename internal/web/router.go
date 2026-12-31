@@ -136,6 +136,7 @@ func (s *Server) Router() http.Handler {
 	protected := http.NewServeMux()
 	protected.HandleFunc("GET /{$}", s.dashboardPage)
 	protected.HandleFunc("POST /pause-toggle", s.togglePause)
+	protected.HandleFunc("POST /pause-until", s.pauseUntil)
 	protected.HandleFunc("GET /configuration", s.configurationPage)
 	protected.HandleFunc("GET /logs", s.logsPage)
 	protected.HandleFunc("GET /logs/rows", s.logRowsFragment)

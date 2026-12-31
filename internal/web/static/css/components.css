@@ -1699,6 +1699,21 @@ html[data-theme-mode="dark"] .at-themetoggle-label[data-mode="dark"] { display: 
 .at-paused-glyph > span { width: 5px; height: 18px; border-radius: 2px; background: currentColor; }
 .at-paused-text { flex: 1 1 280px; font-size: var(--text-ui); line-height: 1.4; }
 .at-paused form { margin: 0; }
-.at-paused .at-paused-resume { background: var(--at-ink); border-color: var(--at-ink); color: #fff; }
-.at-paused .at-paused-resume:hover { background: color-mix(in srgb, var(--at-ink) 82%, #fff); border-color: var(--at-ink); color: #fff; }
-@media (max-width: 760px) { .at-paused { padding: 12px 16px; } }
+.at-paused-actions { display: flex; flex-wrap: wrap; gap: var(--space-4); }
+.at-paused .at-btn { background: color-mix(in srgb, var(--at-ink) 14%, transparent); border-color: color-mix(in srgb, var(--at-ink) 40%, transparent); color: var(--at-ink); }
+.at-paused .at-btn:hover { background: color-mix(in srgb, var(--at-ink) 24%, transparent); color: var(--at-ink); }
+.at-paused .at-btn:focus-visible, .at-paused .at-input:focus-visible { outline-color: var(--at-ink); }
+.at-paused .at-paused-editor { display: none; flex: 1 1 280px; flex-wrap: wrap; align-items: center; gap: var(--space-4) var(--space-6); font-size: var(--text-ui); }
+.at-paused[data-editing] .at-paused-editor { display: flex; }
+.at-paused[data-editing] > .at-paused-text, .at-paused[data-editing] > .at-paused-actions { display: none; }
+.at-paused-field { display: inline-flex; align-items: center; gap: var(--space-4); font-weight: var(--weight-bold); white-space: nowrap; }
+/* As tall as the buttons, so the banner keeps its height. */
+.at-paused-field .at-input { width: auto; height: 31px; padding-block: 0; }
+.at-paused-in { flex: 1 1 auto; font-variant-numeric: tabular-nums; }
+.at-paused .at-paused-main { background: var(--at-ink); border-color: var(--at-ink); color: #fff; }
+.at-paused .at-paused-main:hover { background: color-mix(in srgb, var(--at-ink) 82%, #fff); border-color: var(--at-ink); color: #fff; }
+@media (max-width: 760px) {
+  .at-paused { padding: 12px 16px; }
+  .at-paused[data-editing] .at-paused-glyph { align-self: flex-start; margin-top: 6px; }
+}
+@media (pointer: coarse) { .at-paused-field .at-input { height: 44px; } }

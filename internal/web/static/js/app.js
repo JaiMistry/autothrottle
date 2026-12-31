@@ -61,6 +61,41 @@
     document.querySelectorAll(".at-rail .at-nav-label, .at-rail .at-rail-name, .at-rail-toggle").forEach(function (el) { glide(el, { opacity: 0 }, { opacity: 1 }); });
   }
 
+  /* ── The banner's end time ──────────────────────────────────────
+     The time is the server's, wherever the browser is. */
+  function minutesUntil(form, time) {
+    var now = Math.floor(Date.now() / 60000) + Number(form.dataset.utcOffset);
+    var left = (Number(time.slice(0, 2)) * 60 + Number(time.slice(3, 5)) - now % 1440 + 1440) % 1440;
+    return left || 1440; // this very minute is tomorrow's
+  }
+  function showUntil(form) {
+    var time = form.elements.until.value, left = time && minutesUntil(form, time);
+    form.querySelector(".at-paused-in").textContent = !left ? "" :
+      "in " + (left < 60 ? left + " min" : Math.floor(left / 60) + "hr " + left % 60 + "m");
+  }
+  function editUntil(banner, on) {
+    var form = banner.querySelector(".at-paused-editor");
+    banner.toggleAttribute("data-editing", on);
+    if (!on) { form.reset(); banner.querySelector("[data-pause-edit]").focus(); return; }
+    if (!form.elements.until.value) {
+      // An hour from now, on the next 5 minutes.
+      var at = Math.ceil((Math.floor(Date.now() / 60000) + Number(form.dataset.utcOffset) + 60) / 5) * 5 % 1440;
+      form.elements.until.value = String(Math.floor(at / 60)).padStart(2, "0") + ":" + String(at % 60).padStart(2, "0");
+    }
+    showUntil(form);
+    form.elements.until.focus();
+  }
+  document.addEventListener("click", function (e) {
+    var button = e.target.closest("[data-pause-edit], [data-pause-cancel]");
+    if (button) editUntil(button.closest(".at-paused"), button.hasAttribute("data-pause-edit"));
+  });
+  document.addEventListener("input", function (e) {
+    if (e.target.matches(".at-paused-editor input")) showUntil(e.target.form);
+  });
+  document.addEventListener("keydown", function (e) {
+    if (e.key === "Escape" && e.target.closest && e.target.closest(".at-paused-editor")) editUntil(e.target.closest(".at-paused"), false);
+  });
+
   /* Release the transition suppression once a frame has been painted. */
   requestAnimationFrame(function () {
     requestAnimationFrame(function () { root.classList.remove("at-boot"); });
@@ -388,6 +423,12 @@
     if (e.detail.xhr && e.detail.xhr.status === 422) {
       e.detail.shouldSwap = true;
       e.detail.isError = false;
+      return;
+    }
+    // A refresh would take the banner's time field away mid-edit. Once
+    // throttling is back on there is nothing left to edit.
+    if (e.detail.target && e.detail.target.id === "paused-banner" && e.detail.target.querySelector("[data-editing]") && /class="at-paused"/.test(body)) {
+      e.detail.shouldSwap = false;
       return;
     }
     if (mergeLiveBlock(e)) {

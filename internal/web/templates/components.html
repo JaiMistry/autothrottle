@@ -226,12 +226,26 @@
 {{define "pausedbanner"}}<div id="paused-banner" hx-get="/paused-banner" hx-trigger="live, every 5s [atLivePoll(this)]"
      hx-swap="outerHTML" hx-target="this" hx-disinherit="*" data-live="dashboard">
   {{- if .Paused}}
-  <div class="at-paused" role="status">
+  <div class="at-paused">
     <span class="at-paused-glyph" aria-hidden="true"><span></span><span></span></span>
-    <span class="at-paused-text"><b>Throttling disabled</b>{{with .PausedSince}} since {{.}}{{end}}. Download clients restored to default speeds.</span>
-    <form method="post" action="/pause-toggle">
+    <span class="at-paused-text" role="status"><b>Throttling disabled</b>{{if .PausedUntil}} until {{.PausedUntil}}{{else if .PausedSince}} since {{.PausedSince}}{{end}}. Download clients restored to default speeds.</span>
+    <div class="at-paused-actions">
+      <button type="button" class="at-btn" data-pause-edit>{{if .PausedUntil}}Change end time{{else}}Set end time{{end}}</button>
+      <form method="post" action="/pause-toggle">
+        <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+        <input type="hidden" name="paused" value="false">
+        <button type="submit" class="at-btn at-paused-main at-paused-resume">Resume throttling</button>
+      </form>
+    </div>
+    <form method="post" action="/pause-until" class="at-paused-editor" data-utc-offset="{{.UTCOffset}}">
       <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
-      <button type="submit" class="at-btn at-paused-resume">Resume throttling</button>
+      <label class="at-paused-field">Turn back on at <input class="at-input at-input--mono" type="time" name="until" value="{{.PausedUntilAt}}" required></label>
+      <span class="at-paused-in" aria-live="polite"></span>
+      <div class="at-paused-actions">
+        {{if .PausedUntil}}<button type="submit" class="at-btn" name="never" value="1" formnovalidate>No end time</button>{{end}}
+        <button type="button" class="at-btn" data-pause-cancel>Cancel</button>
+        <button type="submit" class="at-btn at-paused-main">Save</button>
+      </div>
     </form>
   </div>
   {{- end}}

@@ -58,6 +58,7 @@ With `KEEP=1`, the stack is on these ports:
 - The playback position and session timer advancing
 - A paused session keeping the throttle on, with its timecode standing still
 - Disabling throttling from the Dashboard and resuming from the banner, on any page, without nesting a second page
+- Setting an end time on the banner, and throttling turning itself back on when it comes, on every download client
 - Default rates coming back at once when a film stops
 - Local playback being ignored when that option is on
 - On Jellyfin and Emby, a viewer outside the server's own local networks still throttling with that option on

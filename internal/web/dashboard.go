@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/url"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -538,10 +539,48 @@ func count(n int, one, many string) string {
 	return fmt.Sprintf("%d %s", n, many)
 }
 
-// togglePause flips the switch and goes back to the page it was pressed
-// on: the banner's Resume is on every page, not only the Dashboard's.
+// togglePause sets the switch as the button said, or flips it when none is
+// given: throttling may have turned itself back on since the page was drawn.
 func (s *Server) togglePause(w http.ResponseWriter, r *http.Request) {
-	s.scheduler.SetPaused(r.Context(), !s.scheduler.Paused())
+	paused, err := strconv.ParseBool(r.PostFormValue("paused"))
+	if err != nil {
+		paused = !s.scheduler.Paused()
+	}
+	s.scheduler.SetPaused(r.Context(), paused)
+	goBack(w, r)
+}
+
+// pauseUntil sets when throttling turns itself back on: the next time the
+// clock reads until, or never.
+func (s *Server) pauseUntil(w http.ResponseWriter, r *http.Request) {
+	if r.PostFormValue("never") != "" {
+		s.scheduler.SetPausedUntil(time.Time{})
+		goBack(w, r)
+		return
+	}
+	at, err := time.Parse("15:04", r.PostFormValue("until"))
+	if err != nil {
+		http.Error(w, "until must be a time, such as 16:30", http.StatusBadRequest)
+		return
+	}
+	s.scheduler.SetPausedUntil(nextAt(at.Hour(), at.Minute(), time.Now()))
+	goBack(w, r)
+}
+
+// nextAt is the first time after now that the server's clock reads hour
+// and minute.
+func nextAt(hour, minute int, now time.Time) time.Time {
+	now = now.In(time.Local)
+	t := time.Date(now.Year(), now.Month(), now.Day(), hour, minute, 0, 0, time.Local)
+	if !t.After(now) {
+		t = time.Date(now.Year(), now.Month(), now.Day()+1, hour, minute, 0, 0, time.Local)
+	}
+	return t
+}
+
+// goBack returns to the page a banner's button was pressed on: it is on
+// every page, not only the Dashboard's.
+func goBack(w http.ResponseWriter, r *http.Request) {
 	back := "/"
 	if ref, err := url.Parse(r.Referer()); err == nil && ref.Host == r.Host {
 		back = auth.SafeNext(ref.RequestURI())
@@ -551,7 +590,9 @@ func (s *Server) togglePause(w http.ResponseWriter, r *http.Request) {
 
 // page fills the fields every template needs.
 func (s *Server) page(r *http.Request, title, active string) pageData {
-	return pageData{
+	now := time.Now().In(time.Local)
+	_, offset := now.Zone()
+	data := pageData{
 		Asset:         s.assets.URL,
 		Title:         title,
 		Active:        active,
@@ -560,7 +601,16 @@ func (s *Server) page(r *http.Request, title, active string) pageData {
 		Version:       version.Label(),
 		Paused:        s.scheduler.Paused(),
 		PausedSince:   s.pausedSince(),
+		UTCOffset:     offset / 60,
 	}
+	if until := s.scheduler.PausedUntil(); !until.IsZero() {
+		until = until.In(time.Local)
+		data.PausedUntil, data.PausedUntilAt = clockTime(until), until.Format("15:04")
+		if until.YearDay() != now.YearDay() {
+			data.PausedUntil += " tomorrow"
+		}
+	}
+	return data
 }
 
 // pausedSince is when throttling was disabled, as the banner shows it.
@@ -569,7 +619,7 @@ func (s *Server) pausedSince() string {
 	if !ok {
 		return ""
 	}
-	return since.In(time.Local).Format("3:04 PM")
+	return clockTime(since)
 }
 
 // pausedBanner serves the banner on its own, so every page follows the

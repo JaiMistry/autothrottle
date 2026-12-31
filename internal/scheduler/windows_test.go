@@ -279,7 +279,7 @@ func TestDisablingThrottlingSuspendsWindows(t *testing.T) {
 	if st := w.s.State(w.dl); st.Window != "" || st.Next != "" {
 		t.Errorf("paused: %+v", st)
 	}
-	w.wantLogs("[Night window] applied Night window to qbit: Unlimited until 7:00 AM", "restored default rate for qbit (throttling is disabled)")
+	w.wantLogs("[Night window] applied Night window to qbit: Unlimited until 7:00 AM", "throttling disabled", "restored default rate for qbit (throttling is disabled)")
 	if w.s.windowsMoved(w.at) {
 		t.Error("the clock would resolve every minute")
 	}

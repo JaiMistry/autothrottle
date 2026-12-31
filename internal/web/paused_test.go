@@ -2,9 +2,11 @@ package web
 
 import (
 	"net/http"
+	"net/url"
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 )
 
 // While disabled, every page carries the banner; the Dashboard drops its
@@ -53,4 +55,63 @@ func TestPausedBanner(t *testing.T) {
 	}
 	app.post("/pause-toggle", nil)
 	expectRedirect(t, app.postFrom("https://evil.example/x", "/pause-toggle"), "/")
+}
+
+// The banner takes an end time, shows it, and can drop it.
+func TestPauseUntil(t *testing.T) {
+	app := newApp(t)
+	app.mediaServer("JF", "jellyfin", "http://jf.lan")
+	app.downloader("qBit")
+	app.post("/pause-toggle", url.Values{"paused": {"true"}})
+	expectBody(t, app.get("/logs"), ">Set end time<")
+
+	soon := time.Now().Add(2 * time.Minute)
+	expectStatus(t, app.post("/pause-until", url.Values{"until": {soon.Format("15:04")}}), http.StatusSeeOther)
+	want := soon.Format("3:04 PM")
+	if soon.YearDay() != time.Now().YearDay() {
+		want += " tomorrow"
+	}
+	for _, part := range []string{"<b>Throttling disabled</b> until " + want + ".", ">Change end time<", `value="` + soon.Format("15:04") + `"`} {
+		expectBody(t, app.get("/configuration"), part)
+	}
+
+	past := time.Now().Add(-2 * time.Minute)
+	app.post("/pause-until", url.Values{"until": {past.Format("15:04")}})
+	if left := time.Until(app.sched.PausedUntil()); left < 22*time.Hour || left > 25*time.Hour {
+		t.Errorf("a time that has passed today comes in %v, not tomorrow", left)
+	}
+	for _, bad := range []string{"", "soon", "25:00"} {
+		expectStatus(t, app.post("/pause-until", url.Values{"until": {bad}}), http.StatusBadRequest)
+	}
+	app.post("/pause-until", url.Values{"until": {"16:30"}, "never": {"1"}})
+	if !app.sched.Paused() || !app.sched.PausedUntil().IsZero() {
+		t.Error("No end time did not leave it disabled for good")
+	}
+
+	// Resume, pressed just after it came back by itself, leaves it on.
+	app.post("/pause-toggle", url.Values{"paused": {"false"}})
+	app.post("/pause-toggle", url.Values{"paused": {"false"}})
+	if app.sched.Paused() {
+		t.Error("a second Resume disabled throttling")
+	}
+}
+
+func TestNextAt(t *testing.T) {
+	was := time.Local
+	t.Cleanup(func() { time.Local = was })
+	var err error
+	if time.Local, err = time.LoadLocation("America/New_York"); err != nil {
+		t.Skip(err)
+	}
+	for _, c := range []struct{ now, want string }{
+		{"2026-12-25 14:06", "2026-12-25 16:30"},
+		{"2026-12-25 16:30", "2026-12-26 16:30"}, // this very minute
+		{"2026-12-31 23:00", "2027-01-01 16:30"},
+		{"2027-03-13 20:00", "2027-03-14 16:30"}, // the clocks go forward
+	} {
+		now, _ := time.ParseInLocation("2006-01-02 15:04", c.now, time.Local)
+		if got := nextAt(16, 30, now.UTC()).Format("2006-01-02 15:04"); got != c.want {
+			t.Errorf("from %s: %s, want %s", c.now, got, c.want)
+		}
+	}
 }

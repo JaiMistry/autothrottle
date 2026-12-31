@@ -23,12 +23,19 @@ var (
 	schedulerCheck = time.Minute
 )
 
-// RunClock re-resolves when a time window starts or ends, until ctx ends.
-// It sleeps until the next one does, and wakes at least once a minute, so
+// RunClock re-resolves when a time window starts or ends, and turns
+// throttling back on at the time set for it, until ctx ends. It sleeps until the next one does, and wakes at least once a minute, so
 // a changed system clock is soon noticed.
 func (s *Scheduler) RunClock(ctx context.Context) {
+	day := s.now().YearDay()
 	for {
 		now := s.now()
+		if today := now.YearDay(); today != day {
+			day = today
+			if !s.PausedUntil().IsZero() {
+				live.Notify(s.notify, live.Dashboard) // its "tomorrow" is today now
+			}
+		}
 		wait := clockCheck
 		if next, ok := s.nextChange(now); ok {
 			wait = min(wait, next.Sub(now))
@@ -43,14 +50,26 @@ func (s *Scheduler) RunClock(ctx context.Context) {
 			t.Stop()
 		case <-t.C:
 		}
-		if s.windowsMoved(s.now()) {
+		if s.resumeIfDue(s.now()) || s.windowsMoved(s.now()) {
 			s.resolveNow()
 		}
 	}
 }
 
-// nextChange is the soonest any enabled downloader's window starts or ends.
+// resumeIfDue turns throttling back on once the time set for it has come,
+// and reports whether it did.
+func (s *Scheduler) resumeIfDue(now time.Time) bool {
+	return s.setPaused(false, "throttling turned back on, at the time set for it", func() bool {
+		return s.paused && !s.pausedUntil.IsZero() && !now.Before(s.pausedUntil)
+	})
+}
+
+// nextChange is the soonest any enabled downloader's window starts or
+// ends, or throttling turns itself back on.
 func (s *Scheduler) nextChange(now time.Time) (next time.Time, ok bool) {
+	if until := s.PausedUntil(); !until.IsZero() {
+		next, ok = until, true
+	}
 	for _, w := range s.windowed() {
 		if at, found := schedule.NextChange(w.windows, now); found && (!ok || at.Before(next)) {
 			next, ok = at, true

@@ -690,7 +690,7 @@ function explainChromeFailure() {
       await navigate(p);
       check(/Throttling disabled since \d{1,2}:\d{2} [AP]M/.test(await text('.at-paused')), `the banner is on ${p}`, await text('.at-paused'));
     }
-    await settle(() => page.click('.at-paused form button'));
+    await settle(() => page.click('.at-paused-resume'));
     check(at() === '/logs' && !(await page.$('.at-paused')), 'Resume on the banner stays on the page it was pressed on', at());
     await navigate('/');
     // Off and on again: the page must never nest a second sidebar.
@@ -705,7 +705,7 @@ function explainChromeFailure() {
         await page.waitForSelector('.at-paused', { timeout: 15000 });
       }
       const offOk = (await oneShell()) && !!(await page.$('.at-paused'));
-      await settle(() => page.click('.at-paused form button'));
+      await settle(() => page.click('.at-paused-resume'));
       check(offOk && (await oneShell()) && !(await page.$('.at-paused')) && at() === p,
         `disabling and resuming from ${p} leaves one page, one sidebar`, at());
     }
@@ -714,6 +714,27 @@ function explainChromeFailure() {
     check(!!back, 'turning it back on re-throttles immediately');
     const delugeBack = await until('Deluge to be throttled again', async () => ((await deluge.limits()).down === 1200 ? true : null), 30000);
     check(!!delugeBack, 'Deluge too', JSON.stringify(await deluge.limits()));
+
+    // With an end time it comes back by itself, still playing. The time is
+    // the server's, a minute or two from now.
+    await settle(() => page.click('#dash-actions form button'));
+    await page.click('[data-pause-edit]');
+    const endsAt = await page.evaluate(() => {
+      const form = document.querySelector('.at-paused-editor');
+      const at = new Date(Date.now() + Number(form.dataset.utcOffset) * 60000 + 80000).toISOString().slice(11, 16);
+      form.elements.until.value = at;
+      form.elements.until.dispatchEvent(new Event('input', { bubbles: true }));
+      return at;
+    });
+    const endsIn = await text('.at-paused-in');
+    await settle(() => page.click('.at-paused-editor .at-paused-main'));
+    check(/^in [12] min$/.test(endsIn) && /Throttling disabled until \d{1,2}:\d{2} [AP]M/.test(await text('.at-paused-text')),
+      'an end time is taken from the banner, and shown on it', `${endsAt}, "${endsIn}", ${await text('.at-paused')}`);
+    const byItself = await until('throttling to turn itself back on', async () =>
+      ((await qbittorrent.limits()).down === 1500 * 1024 && !(await page.$('.at-paused')) ? true : null), 120000);
+    check(!!byItself, 'at that time throttling turns itself back on, and the banner goes');
+    const delugeByItself = await until('Deluge to follow', async () => ((await deluge.limits()).down === 1200 ? true : null), 30000);
+    check(!!delugeByItself, 'Deluge too, when its end time comes', JSON.stringify(await deluge.limits()));
 
     section('Playback stops');
     // A film: nothing follows it, so the downloads come back at once.

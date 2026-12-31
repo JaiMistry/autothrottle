@@ -78,7 +78,7 @@ If a download client can't be reached, AutoThrottle keeps retrying, sooner at fi
 
 ### Overriding it
 
-Disable throttling puts every client back to its default rates straight away and keeps them there, even across restarts, until you resume. Schedules wait too. On Windows, Exit in the tray icon also restores default rates before AutoThrottle stops.
+Disable throttling puts every client back to its default rates straight away and keeps them there, even across restarts, until you resume or the end time you set in the banner. Schedules wait too. On Windows, Exit in the tray icon also restores default rates before AutoThrottle stops.
 
 </details>
 
